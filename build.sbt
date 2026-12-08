@@ -110,6 +110,9 @@ ThisBuild / ciTestJobs ~= { jobs =>
   }
 }
 
+// Each check starts without website/docs and runs its task as a single sbt command, as the
+// release jobs do. That is how a task that reads website/docs before mdoc has written it
+// fails (zio/zio-sbt#885), so a pull request build catches it before a release does.
 ThisBuild / ciCheckWebsiteBuildProcess := Seq(
   SingleStep(
     name = "Setup NodeJs",
@@ -120,10 +123,15 @@ ThisBuild / ciCheckWebsiteBuildProcess := Seq(
     name = "Check website build process",
     run = Some(
       """|sbt docs/clean
-         |sbt docs/installWebsite
-         |sbt docs/mdoc
-         |npm install --prefix website
-         |npm --prefix website run build""".stripMargin
+         |rm -rf website/docs
+         |sbt docs/buildWebsite""".stripMargin
+    )
+  ),
+  SingleStep(
+    name = "Check README generation",
+    run = Some(
+      """|rm -rf website/docs
+         |sbt docs/generateReadme""".stripMargin
     )
   )
 )
