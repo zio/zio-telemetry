@@ -1,9 +1,7 @@
 import MimaSettings.mimaSettings
 import ch.epfl.scala.sbtmissinglink.MissingLinkPlugin.missinglinkConflictsTag
 import zio.sbt.githubactions.Step.SingleStep
-import zio.sbt.githubactions.ActionRef
 import zio.sbt.githubactions.Condition
-import zio.json.ast.Json
 
 enablePlugins(ZioSbtEcosystemPlugin, ZioSbtCiPlugin)
 
@@ -110,23 +108,11 @@ ThisBuild / ciTestJobs ~= { jobs =>
   }
 }
 
-// Each check starts without website/docs and runs its task as a single sbt command, as the
-// release jobs do. That is how a task that reads website/docs before mdoc has written it
-// fails (zio/zio-sbt#885), so a pull request build catches it before a release does.
-ThisBuild / ciCheckWebsiteBuildProcess := Seq(
-  SingleStep(
-    name = "Setup NodeJs",
-    uses = Some(ActionRef("actions/setup-node@v6")),
-    parameters = Map("node-version" -> Json.Str("20"))
-  ),
-  SingleStep(
-    name = "Check website build process",
-    run = Some(
-      """|sbt docs/clean
-         |rm -rf website/docs
-         |sbt docs/buildWebsite""".stripMargin
-    )
-  ),
+// zio-sbt's default website checks, plus the README generation that the Update README job runs
+// on a release. It starts without website/docs and runs as a single sbt command, as that job
+// does, so a task that reads website/docs before mdoc has written it (zio/zio-sbt#885) fails
+// a pull request instead of a release.
+ThisBuild / ciCheckWebsiteBuildProcess ++= Seq(
   SingleStep(
     name = "Check README generation",
     run = Some(
