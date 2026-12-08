@@ -60,17 +60,14 @@ jobs:
       run: sbt unusedCompileDependenciesTest
     - name: MissingLink
       run: sbt missinglinkCheck
-    - name: Setup NodeJs
-      uses: actions/setup-node@v6
-      with:
-        node-version: '20'
     - name: Check website build process
+      run: sbt --no-colors docs/clean; sbt --no-colors docs/buildWebsite
+    - name: Check docs build on a fresh ZIO website
+      run: sbt --no-colors docs/checkDocsOnFreshWebsite
+    - name: Check README generation
       run: |-
-        sbt docs/clean
-        sbt docs/installWebsite
-        sbt docs/mdoc
-        npm install --prefix website
-        npm --prefix website run build
+        rm -rf website/docs
+        sbt docs/generateReadme
   lint:
     name: Lint
     runs-on: ubuntu-latest
