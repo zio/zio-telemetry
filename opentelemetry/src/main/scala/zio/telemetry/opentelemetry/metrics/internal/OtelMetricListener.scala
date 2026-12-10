@@ -1,6 +1,6 @@
 package zio.telemetry.opentelemetry.metrics.internal
 
-import zio.metrics.{MetricKey, MetricKeyType, MetricLabel, MetricListener}
+import zio.metrics.{MetricKey, MetricKeyType, MetricListener}
 import zio.{Unsafe, _}
 
 import java.time.Instant
@@ -22,19 +22,17 @@ private[opentelemetry] object OtelMetricListener {
         override def updateHistogram(key: MetricKey[MetricKeyType.Histogram], value: Double)(implicit
           unsafe: Unsafe
         ): Unit =
-          registry.getHistogram(key).record0(value, attributes(key.tags))
+          registry.boundHistogram(key).record(value)
 
         override def updateCounter(key: MetricKey[MetricKeyType.Counter], value: Double)(implicit
           unsafe: Unsafe
         ): Unit =
-          registry.getCounter(key).record0(value, attributes(key.tags))
+          registry.boundCounter(key).record(value)
 
         override def updateFrequency(key: MetricKey[MetricKeyType.Frequency], value: String)(implicit
           unsafe: Unsafe
         ): Unit =
-          registry
-            .getFrequencyCounter(key)
-            .record0(1L, attributes(key.tags + MetricLabel("bucket", value)))
+          registry.boundFrequency(key, value).record(1L)
 
         // TODO: implement. One of the candidates to look at for inspiration is the micrometer library.
         override def updateSummary(key: MetricKey[MetricKeyType.Summary], value: Double, instant: Instant)(implicit
