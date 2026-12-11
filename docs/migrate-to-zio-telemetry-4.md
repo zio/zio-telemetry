@@ -104,7 +104,7 @@ val tracerAndMeter: RLayer[core.OpenTelemetry, Tracer & Meter] =
 
 `OpenTelemetry.logging` became `OpenTelemetry.installLogger`. It installs ZIO's logger into OpenTelemetry Logs and takes the same scope name and level. Version 4.0 also adds `OpenTelemetry.zioLogger`, which returns a `ZLogger` that you can attach to a single effect with `ZIO.withLogger`.
 
-`OpenTelemetry.zioMetrics` became `OpenTelemetry.enableZioMetrics`. It takes an instrumentation scope name, an optional version, and an optional schema URL. It produces `Unit` and enables the ZIO runtime metrics through the `core.OpenTelemetry` service.
+`OpenTelemetry.zioMetrics` became `OpenTelemetry.enableZioMetrics`. It takes an instrumentation scope name, an optional version, and an optional schema URL. It produces `Unit` and enables the ZIO runtime metrics through the `core.OpenTelemetry` service. An overload with a `runtimeMetrics: Boolean` parameter forwards ZIO metrics without enabling the runtime metrics, which update the `zio_fiber_*` metrics on every fiber fork and exit.
 
 ## Tracing
 
