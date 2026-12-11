@@ -200,8 +200,9 @@ object OpenTelemetry {
    *   when `true`, enables `RuntimeFlag.RuntimeMetrics`, which makes ZIO update the `zio_fiber_*` metrics (started,
    *   successes, failures, failure causes, fork locations and a lifetime histogram) on every fiber fork and exit. Each
    *   update also goes through this bridge, so in applications that fork many fibers this can be a significant share of
-   *   allocation and CPU: in a fork-and-join benchmark it tripled the bytes allocated per fork. Set it to `false` to
-   *   forward only the metrics the application defines.
+   *   allocation and CPU: in a fork-and-join benchmark it tripled the bytes allocated per fork. When `false`, this
+   *   layer does not enable the flag, and leaves it as it is: if runtime metrics are enabled elsewhere (e.g.
+   *   `Runtime.enableRuntimeMetrics`), they are still recorded and forwarded.
    */
   def enableZioMetrics(
     instrumentationScopeName: String,
