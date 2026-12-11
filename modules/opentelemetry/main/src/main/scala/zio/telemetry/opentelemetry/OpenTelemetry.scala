@@ -179,13 +179,35 @@ object OpenTelemetry {
   /**
    * Use when you want to allow a seamless integration with ZIO runtime and JVM metrics.
    *
-   * By default this layer enables the propagation of ZIO runtime metrics only. For JVM metrics you need to provide
-   * `DefaultJvmMetrics.live.unit`.
+   * Forwards the metrics defined with ZIO's `Metric` API and enables the ZIO runtime metrics. Same as
+   * `enableZioMetrics(instrumentationScopeName, instrumentationVersion, schemaUrl, runtimeMetrics = true)`. For JVM
+   * metrics you need to provide `DefaultJvmMetrics.live.unit`.
    */
   def enableZioMetrics(
     instrumentationScopeName: String,
     instrumentationVersion: Option[String] = None,
     schemaUrl: Option[String] = None
+  )(implicit trace: Trace): URLayer[core.OpenTelemetry, Unit] =
+    enableZioMetrics(instrumentationScopeName, instrumentationVersion, schemaUrl, runtimeMetrics = true)
+
+  /**
+   * Use when you want to allow a seamless integration with ZIO runtime and JVM metrics.
+   *
+   * Forwards the metrics defined with ZIO's `Metric` API. For JVM metrics you need to provide
+   * `DefaultJvmMetrics.live.unit`.
+   *
+   * @param runtimeMetrics
+   *   when `true`, enables `RuntimeFlag.RuntimeMetrics`, which makes ZIO update the `zio_fiber_*` metrics (started,
+   *   successes, failures, failure causes, fork locations and a lifetime histogram) on every fiber fork and exit. Each
+   *   update also goes through this bridge, so in applications that fork many fibers this can be a significant share of
+   *   allocation and CPU: in a fork-and-join benchmark it tripled the bytes allocated per fork. Set it to `false` to
+   *   forward only the metrics the application defines.
+   */
+  def enableZioMetrics(
+    instrumentationScopeName: String,
+    instrumentationVersion: Option[String],
+    schemaUrl: Option[String],
+    runtimeMetrics: Boolean
   )(implicit trace: Trace): URLayer[core.OpenTelemetry, Unit] = {
     def buildMeter(openTelemetry: JOpenTelemetry) = {
       val builder = openTelemetry.meterBuilder(instrumentationScopeName)
@@ -218,10 +240,13 @@ object OpenTelemetry {
 
     val zioMetricsLayer = ZLayer(ZIO.serviceWith[InstrumentRegistry](OtelMetricListener.zioMetrics(_)))
 
-    Runtime.enableRuntimeMetrics >>>
+    val bridgeLayer =
       registryLayer >>>
-      zioMetricsLayer >>>
-      metricListenerLifecycleLayer
+        zioMetricsLayer >>>
+        metricListenerLifecycleLayer
+
+    if (runtimeMetrics) Runtime.enableRuntimeMetrics >>> bridgeLayer
+    else bridgeLayer
   }
 
 }

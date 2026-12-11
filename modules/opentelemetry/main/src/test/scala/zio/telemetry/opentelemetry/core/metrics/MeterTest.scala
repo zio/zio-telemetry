@@ -47,7 +47,8 @@ object MeterTest extends ZIOSpecDefault {
         normalSpec,
         contextualSpec,
         logAnnotatedSpec,
-        zioMetricsSpec
+        zioMetricsSpec,
+        zioMetricsWithoutRuntimeMetricsSpec
       )
     )
 
@@ -272,12 +273,35 @@ object MeterTest extends ZIOSpecDefault {
           metricPoint.count == 2,
           metricPoint.boundaries == List(1.0, 2.0, 3.0)
         )
+      },
+      test("enables ZIO runtime metrics") {
+        ZIO.runtimeFlags.map(flags => assertTrue(RuntimeFlags.runtimeMetrics(flags)))
       }
     ).provide(
       MeterTestkit.inMemory,
       OpenTelemetryTestkit.ctxStorageZioFiberRef,
       otelLayer,
       OpenTelemetry.enableZioMetrics("MeterTest")
+    )
+
+  private val zioMetricsWithoutRuntimeMetricsSpec =
+    suite("ZIO metrics integration without runtime metrics")(
+      test("forwards application metrics and leaves ZIO runtime metrics disabled") {
+        val counter = Metric.counter("test_app_counter")
+
+        for {
+          meterTestkit <- ZIO.service[MeterTestkit]
+          flags        <- ZIO.runtimeFlags
+          _            <- counter.increment
+          metric       <- meterTestkit.collectCounterMetrics.map(_.find(_.name == "test_app_counter"))
+          values        = metric.toList.flatMap(_.points.map(_.value))
+        } yield assertTrue(!RuntimeFlags.runtimeMetrics(flags), values == List(1L))
+      }
+    ).provide(
+      MeterTestkit.inMemory,
+      OpenTelemetryTestkit.ctxStorageZioFiberRef,
+      otelLayer,
+      OpenTelemetry.enableZioMetrics("MeterTest", None, None, runtimeMetrics = false)
     )
 
 }
