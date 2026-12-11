@@ -92,21 +92,25 @@ private[opentelemetry] object InstrumentRegistry {
         override private[opentelemetry] def boundCounter(key: MetricKey.Counter): BoundInstrument[Double] = {
           val existing = bound.get(key)
 
-          if (existing ne null) existing.asInstanceOf[BoundInstrument[Double]]
-          else
+          if (existing ne null) {
+            existing.asInstanceOf[BoundInstrument[Double]]
+          } else {
             bound
               .computeIfAbsent(key, _ => new BoundInstrument(getCounter(key), attributes(key.tags)))
               .asInstanceOf[BoundInstrument[Double]]
+          }
         }
 
         override private[opentelemetry] def boundHistogram(key: MetricKey.Histogram): BoundInstrument[Double] = {
           val existing = bound.get(key)
 
-          if (existing ne null) existing.asInstanceOf[BoundInstrument[Double]]
-          else
+          if (existing ne null) {
+            existing.asInstanceOf[BoundInstrument[Double]]
+          } else {
             bound
               .computeIfAbsent(key, _ => new BoundInstrument(getHistogram(key), attributes(key.tags)))
               .asInstanceOf[BoundInstrument[Double]]
+          }
         }
 
         override private[opentelemetry] def boundFrequency(
@@ -115,8 +119,9 @@ private[opentelemetry] object InstrumentRegistry {
         ): BoundInstrument[Long] = {
           var buckets = frequencies.get(key)
 
-          if (buckets eq null)
+          if (buckets eq null) {
             buckets = frequencies.computeIfAbsent(key, _ => new FrequencyBuckets(getFrequencyCounter(key)))
+          }
 
           buckets.bound(key, bucket)
         }
@@ -149,8 +154,11 @@ private[opentelemetry] object InstrumentRegistry {
     def bound(key: MetricKey.Frequency, bucket: String): BoundInstrument[Long] = {
       val existing = buckets.get(bucket)
 
-      if (existing ne null) existing
-      else buckets.computeIfAbsent(bucket, _ => new BoundInstrument(counter, frequencyAttributes(key, bucket)))
+      if (existing ne null) {
+        existing
+      } else {
+        buckets.computeIfAbsent(bucket, _ => new BoundInstrument(counter, frequencyAttributes(key, bucket)))
+      }
     }
 
   }

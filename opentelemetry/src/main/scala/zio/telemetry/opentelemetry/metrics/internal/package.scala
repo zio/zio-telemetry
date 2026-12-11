@@ -8,8 +8,11 @@ import zio.telemetry.opentelemetry.common.{Attribute, Attributes}
 package object internal {
 
   private[metrics] def attributes(tags: Set[MetricLabel]): api.common.Attributes =
-    if (tags.isEmpty) Attributes.empty
-    else Attributes.fromList(tags.map(t => Attribute.string(t.key, t.value)).toList)
+    if (tags.isEmpty) {
+      Attributes.empty
+    } else {
+      Attributes.fromList(tags.map(t => Attribute.string(t.key, t.value)).toList)
+    }
 
   private[metrics] def frequencyAttributes(key: MetricKey.Frequency, bucket: String): api.common.Attributes =
     attributes(key.tags + MetricLabel("bucket", bucket))
