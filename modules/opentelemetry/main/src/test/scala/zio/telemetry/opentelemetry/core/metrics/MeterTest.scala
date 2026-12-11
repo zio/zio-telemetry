@@ -2,10 +2,11 @@ package zio.telemetry.opentelemetry.core.metrics
 
 import io.opentelemetry.sdk.metrics.SdkMeterProvider
 import zio._
-import zio.metrics.Metric
 import zio.metrics.MetricKeyType.Histogram.Boundaries
+import zio.metrics.{Metric, MetricKey}
 import zio.telemetry.opentelemetry.core.common.{Attribute, Attributes}
 import zio.telemetry.opentelemetry.core.context.internal.ContextStorage
+import zio.telemetry.opentelemetry.core.metrics.internal.{Instrument, InstrumentRegistry}
 import zio.telemetry.opentelemetry.testkit.OpenTelemetryTestkit
 import zio.telemetry.opentelemetry.testkit.metrics.MeterTestkit
 import zio.telemetry.opentelemetry.testkit.trace.TracerTestkit
@@ -47,7 +48,8 @@ object MeterTest extends ZIOSpecDefault {
         normalSpec,
         contextualSpec,
         logAnnotatedSpec,
-        zioMetricsSpec
+        zioMetricsSpec,
+        instrumentRegistrySpec
       )
     )
 
@@ -212,7 +214,6 @@ object MeterTest extends ZIOSpecDefault {
       }
     ).provide(MeterTestkit.inMemory, OpenTelemetryTestkit.ctxStorageZioFiberRef)
 
-  // TODO: add test case for Metric.frequency
   private val zioMetricsSpec =
     suite("ZIO metrics integration")(
       test("counter") {
@@ -272,6 +273,59 @@ object MeterTest extends ZIOSpecDefault {
           metricPoint.count == 2,
           metricPoint.boundaries == List(1.0, 2.0, 3.0)
         )
+      },
+      test("repeated counter updates export the sum with the key's tags") {
+        val counter = Metric.counter("test_tagged_counter").tagged("env", "test")
+
+        for {
+          meterTestkit <- ZIO.service[MeterTestkit]
+          _            <- counter.increment.repeatN(2)
+          metric       <- meterTestkit.collectCounterMetrics.map(_.find(_.name == "test_tagged_counter").get)
+          points        = metric.points.map(p => p.attributes -> p.value)
+        } yield assertTrue(points == List(testkit.common.Attributes(Attributes(Attribute.string("env", "test"))) -> 3L))
+      },
+      test("repeated frequency updates export one point per bucket with the key's tags") {
+        val frequency = Metric.frequency("test_tagged_frequency").tagged("env", "test")
+
+        def bucket(value: String) =
+          testkit.common.Attributes(Attributes(Attribute.string("env", "test"), Attribute.string("bucket", value)))
+
+        for {
+          meterTestkit <- ZIO.service[MeterTestkit]
+          _            <- frequency.update("hit").repeatN(1)
+          _            <- frequency.update("miss")
+          metric       <- meterTestkit.collectCounterMetrics.map(_.find(_.name == "test_tagged_frequency").get)
+          points        = metric.points.map(p => p.attributes -> p.value).toMap
+        } yield assertTrue(points == Map(bucket("hit") -> 2L, bucket("miss") -> 1L))
+      },
+      test("repeated gauge updates export the last value with the key's tags") {
+        val gauge = Metric.gauge("test_tagged_gauge").tagged("env", "test")
+
+        for {
+          meterTestkit <- ZIO.service[MeterTestkit]
+          _            <- gauge.set(1.0)
+          _            <- gauge.set(2.0)
+          metric       <- meterTestkit.collectGaugeMetrics.map(_.find(_.name == "test_tagged_gauge").get)
+          points        = metric.points.map(p => p.attributes -> p.value)
+        } yield assertTrue(
+          points == List(testkit.common.Attributes(Attributes(Attribute.string("env", "test"))) -> 2.0)
+        )
+      },
+      test("repeated histogram updates export every value with the key's tags") {
+        val histogram =
+          Metric.histogram("test_tagged_histogram", Boundaries.fromChunk(Chunk(1.0, 2.0))).tagged("env", "test")
+
+        for {
+          meterTestkit <- ZIO.service[MeterTestkit]
+          _            <- histogram.update(1.5)
+          _            <- histogram.update(2.5)
+          metric       <- meterTestkit.collectHistogramMetrics.map(_.find(_.name == "test_tagged_histogram").get)
+          metricPoint   = metric.points.head
+        } yield assertTrue(
+          metricPoint.count == 2L,
+          metricPoint.sum == 4.0,
+          metricPoint.attributes == testkit.common.Attributes(Attributes(Attribute.string("env", "test")))
+        )
       }
     ).provide(
       MeterTestkit.inMemory,
@@ -279,5 +333,76 @@ object MeterTest extends ZIOSpecDefault {
       otelLayer,
       OpenTelemetry.enableZioMetrics("MeterTest")
     )
+
+  private val instrumentRegistryLayer: RLayer[MeterTestkit & ContextStorage, InstrumentRegistry] =
+    ZLayer {
+      for {
+        meterTestkit <- ZIO.service[MeterTestkit]
+        ctxStorage   <- ZIO.service[ContextStorage]
+        jmeter       <- meterTestkit.unsafe.getMeter(instrumentationScopeName)
+      } yield InstrumentRegistry.concurrent(Instrument.Builder.make(jmeter, ctxStorage))
+    }
+
+  private val instrumentRegistrySpec =
+    suite("InstrumentRegistry")(
+      test("binds a counter once per key") {
+        val key = MetricKey.counter("test_bound_counter").tagged("env", "test")
+
+        ZIO.serviceWith[InstrumentRegistry] { registry =>
+          val first = registry.boundCounter(key)
+
+          assertTrue(
+            first eq registry.boundCounter(key),
+            first.instrument eq registry.getCounter(key),
+            first.attributes == Attributes(Attribute.string("env", "test"))
+          )
+        }
+      },
+      test("binds a gauge once per key") {
+        val key = MetricKey.gauge("test_bound_gauge").tagged("env", "test")
+
+        ZIO.serviceWith[InstrumentRegistry] { registry =>
+          val first = registry.boundGauge(key)
+
+          assertTrue(
+            first eq registry.boundGauge(key),
+            first.instrument eq registry.getGauge(key),
+            first.attributes == Attributes(Attribute.string("env", "test"))
+          )
+        }
+      },
+      test("binds a histogram once per key") {
+        val key = MetricKey.histogram("test_bound_histogram", Boundaries.fromChunk(Chunk(1.0)))
+
+        ZIO.serviceWith[InstrumentRegistry] { registry =>
+          val first = registry.boundHistogram(key)
+
+          assertTrue(
+            first eq registry.boundHistogram(key),
+            first.instrument eq registry.getHistogram(key),
+            first.attributes == Attributes.empty
+          )
+        }
+      },
+      test("binds one frequency counter per key and its attributes once per bucket") {
+        val key = MetricKey.frequency("test_bound_frequency").tagged("env", "test")
+
+        def bucket(value: String) = Attributes(Attribute.string("env", "test"), Attribute.string("bucket", value))
+
+        ZIO.serviceWith[InstrumentRegistry] { registry =>
+          val hit  = registry.boundFrequency(key, "hit")
+          val miss = registry.boundFrequency(key, "miss")
+
+          assertTrue(
+            hit eq registry.boundFrequency(key, "hit"),
+            hit ne miss,
+            hit.instrument eq miss.instrument,
+            hit.instrument eq registry.getCounter(MetricKey.counter("test_bound_frequency").tagged("env", "test")),
+            hit.attributes == bucket("hit"),
+            miss.attributes == bucket("miss")
+          )
+        }
+      }
+    ).provide(MeterTestkit.inMemory, OpenTelemetryTestkit.ctxStorageZioFiberRef, instrumentRegistryLayer)
 
 }
