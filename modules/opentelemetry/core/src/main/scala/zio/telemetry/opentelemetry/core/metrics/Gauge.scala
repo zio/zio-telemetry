@@ -1,7 +1,7 @@
 package zio.telemetry.opentelemetry.core.metrics
 
 import io.opentelemetry.api.common.Attributes
-import io.opentelemetry.api.metrics.DoubleGauge
+import io.opentelemetry.api.metrics.{DoubleGauge, LongGauge}
 import io.opentelemetry.context.Context
 import zio._
 import zio.telemetry.opentelemetry.core.context.internal.ContextStorage
@@ -31,22 +31,26 @@ trait Gauge[-A] extends Instrument[A] {
 
 object Gauge {
 
-  private[metrics] def double(
-    gauge: DoubleGauge,
+  private[metrics] def double(gauge: DoubleGauge, ctxStorage: ContextStorage, logAnnotated: Boolean): Gauge[Double] =
+    make[Double](gauge.set(_, _, _), ctxStorage, logAnnotated)
+
+  private[metrics] def long(gauge: LongGauge, ctxStorage: ContextStorage, logAnnotated: Boolean): Gauge[Long] =
+    make[Long](gauge.set(_, _, _), ctxStorage, logAnnotated)
+
+  private def make[A](
+    setValue: (A, Attributes, Context) => Unit,
     ctxStorage: ContextStorage,
     logAnnotated: Boolean
-  ): Gauge[Double] =
-    new Gauge[Double] {
+  ): Gauge[A] =
+    new Gauge[A] {
+      override def record0(value: A, attributes: Attributes, context: Context): Unit =
+        setValue(value, attributes, context)
 
-      override def record0(value: Double, attributes: Attributes, context: Context): Unit =
-        gauge.set(value, attributes, context)
-
-      override def set(value: Double, attributes: Attributes)(implicit trace: Trace): UIO[Unit] =
+      override def set(value: A, attributes: Attributes)(implicit trace: Trace): UIO[Unit] =
         for {
           annotated <- logAnnotatedAttributes(attributes, logAnnotated)
           ctx       <- ctxStorage.get
         } yield record0(value, annotated, ctx)
-
     }
 
 }
