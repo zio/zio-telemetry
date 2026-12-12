@@ -1,6 +1,7 @@
 package zio.telemetry.opentelemetry.core.metrics
 
 import io.opentelemetry.sdk.metrics.SdkMeterProvider
+import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader
 import zio._
 import zio.metrics.Metric
 import zio.metrics.MetricKeyType.Histogram.Boundaries
@@ -13,6 +14,7 @@ import zio.telemetry.opentelemetry.{OpenTelemetry, core, testkit}
 import zio.test.{TestEnvironment, ZIOSpecDefault, _}
 
 import java.time.temporal.ChronoUnit
+import scala.jdk.CollectionConverters._
 
 object MeterTest extends ZIOSpecDefault {
 
@@ -45,9 +47,11 @@ object MeterTest extends ZIOSpecDefault {
     suite("zio opentelemetry")(
       suite("Meter")(
         normalSpec,
+        numericVariantsSpec,
         contextualSpec,
         logAnnotatedSpec,
-        zioMetricsSpec
+        zioMetricsSpec,
+        zioCounterMetricsSpec
       )
     )
 
@@ -212,22 +216,89 @@ object MeterTest extends ZIOSpecDefault {
       }
     ).provide(MeterTestkit.inMemory, OpenTelemetryTestkit.ctxStorageZioFiberRef)
 
-  // TODO: add test case for Metric.frequency
-  private val zioMetricsSpec =
-    suite("ZIO metrics integration")(
-      test("counter") {
-        val counter = Metric.counter("test_counter").tagged("zio", "counter")
+  private val metricReader = ZLayer.fromZIO(ZIO.attempt(InMemoryMetricReader.create()))
+
+  private val sdkWithMetricReader =
+    ZLayer.fromZIO {
+      ZIO.serviceWith[InMemoryMetricReader](reader => SdkMeterProvider.builder().registerMetricReader(reader).build())
+    }.flatMap { env =>
+      OpenTelemetryTestkit.sdk(meterProvider = Some(env.get))
+    }
+
+  private val numericVariantsSpec =
+    test("records the additional instrument variants") {
+      ZIO.scoped {
+        val preciseLong = (1L << 53) + 1L
+        for {
+          reader <- ZIO.service[InMemoryMetricReader]
+          meter  <- ZIO.service[Meter]
+          _      <- meter.counterDouble("double_counter").add(0.25)
+          upDown  = meter.upDownCounterDouble("double_up_down_counter")
+          _      <- upDown.add(0.5) *> upDown.dec()
+          _      <- meter.gaugeLong("long_gauge").set(preciseLong)
+          _      <- meter.histogramLong("long_histogram", boundaries = Some(Chunk(1L, 3L))).record(2L)
+          _      <- meter.observableCounterDouble("double_observable_counter")(_.record(0.75))
+          _      <- meter.observableUpDownCounterLong("long_observable_up_down_counter")(_.record(-3L))
+          _      <- meter.observableUpDownCounterDouble("double_observable_up_down_counter")(_.record(-0.75))
+          _      <- meter.observableGaugeLong("long_observable_gauge")(_.record(preciseLong))
+          metrics = reader.collectAllMetrics().asScala.map(metric => metric.getName -> metric).toMap
+          bucket  = metrics("long_histogram").getHistogramData.getPoints.asScala.head
+        } yield assertTrue(
+          metrics("double_counter").getDoubleSumData.getPoints.asScala.head.getValue == 0.25,
+          metrics("double_up_down_counter").getDoubleSumData.getPoints.asScala.head.getValue == -0.5,
+          metrics("long_gauge").getLongGaugeData.getPoints.asScala.head.getValue == preciseLong,
+          bucket.getSum == 2.0,
+          bucket.getBoundaries.asScala.map(_.doubleValue()).toList == List(1.0, 3.0),
+          metrics("double_observable_counter").getDoubleSumData.getPoints.asScala.head.getValue == 0.75,
+          metrics("long_observable_up_down_counter").getLongSumData.getPoints.asScala.head.getValue == -3L,
+          metrics("double_observable_up_down_counter").getDoubleSumData.getPoints.asScala.head.getValue == -0.75,
+          metrics("long_observable_gauge").getLongGaugeData.getPoints.asScala.head.getValue == preciseLong
+        )
+      }
+    }.provide(
+      metricReader,
+      sdkWithMetricReader,
+      OpenTelemetryTestkit.ctxStorageZioFiberRef,
+      OpenTelemetry.meter(instrumentationScopeName)
+    )
+
+  private val zioCounterMetricsSpec =
+    suite("ZIO counter and frequency integration")(
+      test("counters preserve fractional increments and tags") {
+        val counter = Metric.counterDouble("test_fractional_counter").tagged("zio", "counter")
 
         for {
-          meterTestkit <- ZIO.service[MeterTestkit]
-          _            <- counter.incrementBy(3L)
-          metric       <- meterTestkit.collectCounterMetrics.map(_.find(_.name == "test_counter").get)
-          metricPoint   = metric.points.head
+          reader <- ZIO.service[InMemoryMetricReader]
+          _      <- counter.update(0.25) *> counter.update(0.25)
+          metric  = reader.collectAllMetrics().asScala.find(_.getName == "test_fractional_counter").get
+          point   = metric.getDoubleSumData.getPoints.asScala.head
         } yield assertTrue(
-          metricPoint.value == 3,
-          metricPoint.attributes == testkit.common.Attributes(Attributes(Attribute.string("zio", "counter")))
+          point.getValue == 0.5,
+          point.getAttributes == Attributes(Attribute.string("zio", "counter"))
         )
       },
+      test("frequencies export long bucket counts") {
+        val frequency = Metric.frequency("test_frequency")
+
+        for {
+          reader <- ZIO.service[InMemoryMetricReader]
+          _      <- frequency.update("hit") *> frequency.update("hit")
+          metric  = reader.collectAllMetrics().asScala.find(_.getName == "test_frequency").get
+          point   = metric.getLongSumData.getPoints.asScala.head
+        } yield assertTrue(
+          point.getValue == 2L,
+          point.getAttributes == Attributes(Attribute.string("bucket", "hit"))
+        )
+      }
+    ).provide(
+      metricReader,
+      sdkWithMetricReader,
+      OpenTelemetryTestkit.ctxStorageZioFiberRef,
+      OpenTelemetry.enableZioMetrics(instrumentationScopeName)
+    )
+
+  private val zioMetricsSpec =
+    suite("ZIO metrics integration")(
       test("gauge") {
         val gauge = Metric.gauge("test_gauge").tagged("zio", "gauge")
 

@@ -22,40 +22,75 @@ object Instrument {
 
   trait Builder {
 
-    def counter(name: String, unit: Option[String] = None, description: Option[String] = None): Counter[Long]
+    def counterLong(name: String, unit: Option[String] = None, description: Option[String] = None): Counter[Long]
 
-    def upDownCounter(
+    def counterDouble(name: String, unit: Option[String] = None, description: Option[String] = None): Counter[Double]
+
+    def upDownCounterLong(
       name: String,
       unit: Option[String] = None,
       description: Option[String] = None
     ): UpDownCounter[Long]
 
-    def gauge(name: String, unit: Option[String] = None, description: Option[String] = None): Gauge[Double]
+    def upDownCounterDouble(
+      name: String,
+      unit: Option[String] = None,
+      description: Option[String] = None
+    ): UpDownCounter[Double]
 
-    def histogram(
+    def gaugeDouble(name: String, unit: Option[String] = None, description: Option[String] = None): Gauge[Double]
+
+    def gaugeLong(name: String, unit: Option[String] = None, description: Option[String] = None): Gauge[Long]
+
+    def histogramDouble(
       name: String,
       unit: Option[String] = None,
       description: Option[String] = None,
       boundaries: Option[Chunk[Double]] = None
     ): Histogram[Double]
 
-    def observableCounter(
+    def histogramLong(
+      name: String,
+      unit: Option[String] = None,
+      description: Option[String] = None,
+      boundaries: Option[Chunk[Long]] = None
+    ): Histogram[Long]
+
+    def observableCounterLong(
       name: String,
       unit: Option[String] = None,
       description: Option[String] = None
     )(callback: ObservableMeasurement[Long] => Unit): api.metrics.ObservableLongCounter
 
-    def observableUpDownCounter(
+    def observableCounterDouble(
+      name: String,
+      unit: Option[String] = None,
+      description: Option[String] = None
+    )(callback: ObservableMeasurement[Double] => Unit): api.metrics.ObservableDoubleCounter
+
+    def observableUpDownCounterLong(
       name: String,
       unit: Option[String] = None,
       description: Option[String] = None
     )(callback: ObservableMeasurement[Long] => Unit): api.metrics.ObservableLongUpDownCounter
 
-    def observableGauge(
+    def observableUpDownCounterDouble(
+      name: String,
+      unit: Option[String] = None,
+      description: Option[String] = None
+    )(callback: ObservableMeasurement[Double] => Unit): api.metrics.ObservableDoubleUpDownCounter
+
+    def observableGaugeDouble(
       name: String,
       unit: Option[String] = None,
       description: Option[String] = None
     )(callback: ObservableMeasurement[Double] => Unit): api.metrics.ObservableDoubleGauge
+
+    def observableGaugeLong(
+      name: String,
+      unit: Option[String] = None,
+      description: Option[String] = None
+    )(callback: ObservableMeasurement[Long] => Unit): api.metrics.ObservableLongGauge
 
   }
 
@@ -64,7 +99,7 @@ object Instrument {
     def make(meter: api.metrics.Meter, ctxStorage: ContextStorage, logAnnotated: Boolean = false): Builder =
       new Builder {
 
-        override def counter(
+        override def counterLong(
           name: String,
           unit: Option[String],
           description: Option[String]
@@ -77,7 +112,20 @@ object Instrument {
           Counter.long(builder.build(), ctxStorage, logAnnotated)
         }
 
-        override def upDownCounter(
+        override def counterDouble(
+          name: String,
+          unit: Option[String],
+          description: Option[String]
+        ): Counter[Double] = {
+          val builder = meter.counterBuilder(name).ofDoubles()
+
+          unit.foreach(builder.setUnit)
+          description.foreach(builder.setDescription)
+
+          Counter.double(builder.build(), ctxStorage, logAnnotated)
+        }
+
+        override def upDownCounterLong(
           name: String,
           unit: Option[String],
           description: Option[String]
@@ -90,7 +138,20 @@ object Instrument {
           UpDownCounter.long(builder.build(), ctxStorage, logAnnotated)
         }
 
-        override def gauge(name: String, unit: Option[String], description: Option[String]): Gauge[Double] = {
+        override def upDownCounterDouble(
+          name: String,
+          unit: Option[String],
+          description: Option[String]
+        ): UpDownCounter[Double] = {
+          val builder = meter.upDownCounterBuilder(name).ofDoubles()
+
+          unit.foreach(builder.setUnit)
+          description.foreach(builder.setDescription)
+
+          UpDownCounter.double(builder.build(), ctxStorage, logAnnotated)
+        }
+
+        override def gaugeDouble(name: String, unit: Option[String], description: Option[String]): Gauge[Double] = {
           val builder = meter.gaugeBuilder(name)
 
           unit.foreach(builder.setUnit)
@@ -99,7 +160,16 @@ object Instrument {
           Gauge.double(builder.build(), ctxStorage, logAnnotated)
         }
 
-        override def histogram(
+        override def gaugeLong(name: String, unit: Option[String], description: Option[String]): Gauge[Long] = {
+          val builder = meter.gaugeBuilder(name).ofLongs()
+
+          unit.foreach(builder.setUnit)
+          description.foreach(builder.setDescription)
+
+          Gauge.long(builder.build(), ctxStorage, logAnnotated)
+        }
+
+        override def histogramDouble(
           name: String,
           unit: Option[String],
           description: Option[String],
@@ -122,7 +192,22 @@ object Instrument {
           Histogram.double(builder.build(), ctxStorage, logAnnotated)
         }
 
-        override def observableCounter(
+        override def histogramLong(
+          name: String,
+          unit: Option[String],
+          description: Option[String],
+          boundaries: Option[Chunk[Long]]
+        ): Histogram[Long] = {
+          val builder = meter.histogramBuilder(name).ofLongs()
+
+          unit.foreach(builder.setUnit)
+          description.foreach(builder.setDescription)
+          boundaries.foreach(seq => builder.setExplicitBucketBoundariesAdvice(seq.map(Long.box).asJava))
+
+          Histogram.long(builder.build(), ctxStorage, logAnnotated)
+        }
+
+        override def observableCounterLong(
           name: String,
           unit: Option[String],
           description: Option[String]
@@ -137,7 +222,22 @@ object Instrument {
           }
         }
 
-        override def observableUpDownCounter(
+        override def observableCounterDouble(
+          name: String,
+          unit: Option[String],
+          description: Option[String]
+        )(callback: ObservableMeasurement[Double] => Unit): api.metrics.ObservableDoubleCounter = {
+          val builder = meter.counterBuilder(name).ofDoubles()
+
+          unit.foreach(builder.setUnit)
+          description.foreach(builder.setDescription)
+
+          builder.buildWithCallback { om =>
+            callback(ObservableMeasurement.double(om))
+          }
+        }
+
+        override def observableUpDownCounterLong(
           name: String,
           unit: Option[String],
           description: Option[String]
@@ -152,7 +252,22 @@ object Instrument {
           }
         }
 
-        override def observableGauge(
+        override def observableUpDownCounterDouble(
+          name: String,
+          unit: Option[String],
+          description: Option[String]
+        )(callback: ObservableMeasurement[Double] => Unit): api.metrics.ObservableDoubleUpDownCounter = {
+          val builder = meter.upDownCounterBuilder(name).ofDoubles()
+
+          unit.foreach(builder.setUnit)
+          description.foreach(builder.setDescription)
+
+          builder.buildWithCallback { om =>
+            callback(ObservableMeasurement.double(om))
+          }
+        }
+
+        override def observableGaugeDouble(
           name: String,
           unit: Option[String],
           description: Option[String]
@@ -164,6 +279,21 @@ object Instrument {
 
           builder.buildWithCallback { om =>
             callback(ObservableMeasurement.double(om))
+          }
+        }
+
+        override def observableGaugeLong(
+          name: String,
+          unit: Option[String],
+          description: Option[String]
+        )(callback: ObservableMeasurement[Long] => Unit): api.metrics.ObservableLongGauge = {
+          val builder = meter.gaugeBuilder(name).ofLongs()
+
+          unit.foreach(builder.setUnit)
+          description.foreach(builder.setDescription)
+
+          builder.buildWithCallback { om =>
+            callback(ObservableMeasurement.long(om))
           }
         }
 
