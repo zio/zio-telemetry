@@ -6,6 +6,7 @@ import zio.metrics.{MetricKey, MetricKeyType}
 import zio.telemetry.opentelemetry.metrics.{Counter, Histogram}
 
 import java.util.concurrent.ConcurrentHashMap
+import java.util.function.{Function => JFunction}
 
 trait InstrumentRegistry {
 
@@ -54,11 +55,23 @@ private[opentelemetry] object InstrumentRegistry {
         val gauges: ConcurrentHashMap[MetricKey.Gauge, AtomicDouble] =
           new ConcurrentHashMap[MetricKey.Gauge, AtomicDouble]()
 
-        private val bound: ConcurrentHashMap[MetricKey[MetricKeyType], BoundInstrument[?]] =
-          new ConcurrentHashMap[MetricKey[MetricKeyType], BoundInstrument[?]]()
+        private val counters: ConcurrentHashMap[MetricKey.Counter, BoundInstrument[Double]] =
+          new ConcurrentHashMap[MetricKey.Counter, BoundInstrument[Double]]()
+
+        private val histograms: ConcurrentHashMap[MetricKey.Histogram, BoundInstrument[Double]] =
+          new ConcurrentHashMap[MetricKey.Histogram, BoundInstrument[Double]]()
 
         private val frequencies: ConcurrentHashMap[MetricKey.Frequency, FrequencyBuckets] =
           new ConcurrentHashMap[MetricKey.Frequency, FrequencyBuckets]()
+
+        private val bindCounter: JFunction[MetricKey.Counter, BoundInstrument[Double]] =
+          key => new BoundInstrument(getCounter(key), attributes(key.tags))
+
+        private val bindHistogram: JFunction[MetricKey.Histogram, BoundInstrument[Double]] =
+          key => new BoundInstrument(getHistogram(key), attributes(key.tags))
+
+        private val newFrequencyBuckets: JFunction[MetricKey.Frequency, FrequencyBuckets] =
+          key => new FrequencyBuckets(key, getFrequencyCounter(key))
 
         def getCounter(key: MetricKey.Counter): Counter[Double] =
           getOrCreateInstrument[Counter, Double](key)(builder.counterDouble(key.name, description = key.description))
@@ -89,42 +102,17 @@ private[opentelemetry] object InstrumentRegistry {
             }
           )
 
-        override private[opentelemetry] def boundCounter(key: MetricKey.Counter): BoundInstrument[Double] = {
-          val existing = bound.get(key)
+        override private[opentelemetry] def boundCounter(key: MetricKey.Counter): BoundInstrument[Double] =
+          getOrCreate(counters, key, bindCounter)
 
-          if (existing ne null) {
-            existing.asInstanceOf[BoundInstrument[Double]]
-          } else {
-            bound
-              .computeIfAbsent(key, _ => new BoundInstrument(getCounter(key), attributes(key.tags)))
-              .asInstanceOf[BoundInstrument[Double]]
-          }
-        }
-
-        override private[opentelemetry] def boundHistogram(key: MetricKey.Histogram): BoundInstrument[Double] = {
-          val existing = bound.get(key)
-
-          if (existing ne null) {
-            existing.asInstanceOf[BoundInstrument[Double]]
-          } else {
-            bound
-              .computeIfAbsent(key, _ => new BoundInstrument(getHistogram(key), attributes(key.tags)))
-              .asInstanceOf[BoundInstrument[Double]]
-          }
-        }
+        override private[opentelemetry] def boundHistogram(key: MetricKey.Histogram): BoundInstrument[Double] =
+          getOrCreate(histograms, key, bindHistogram)
 
         override private[opentelemetry] def boundFrequency(
           key: MetricKey.Frequency,
           bucket: String
-        ): BoundInstrument[Long] = {
-          var buckets = frequencies.get(key)
-
-          if (buckets eq null) {
-            buckets = frequencies.computeIfAbsent(key, _ => new FrequencyBuckets(getFrequencyCounter(key)))
-          }
-
-          buckets.bound(key, bucket)
-        }
+        ): BoundInstrument[Long] =
+          getOrCreate(frequencies, key, newFrequencyBuckets).bound(bucket)
 
         private def getOrCreateInstrument[I[_] <: Instrument[?], A](
           key: MetricKey[MetricKeyType]
@@ -144,22 +132,32 @@ private[opentelemetry] object InstrumentRegistry {
     )
 
   /**
+   * `create` is built once by the caller, so a hit allocates nothing (a by-name argument would allocate a closure per
+   * call). The `get` comes first because `computeIfAbsent` can lock the bin even when the key is present.
+   */
+  private def getOrCreate[K, V <: AnyRef](cache: ConcurrentHashMap[K, V], key: K, create: JFunction[K, V]): V = {
+    val existing = cache.get(key)
+
+    if (existing ne null) {
+      existing
+    } else {
+      cache.computeIfAbsent(key, create)
+    }
+  }
+
+  /**
    * The counter of one frequency key, bound once per bucket value.
    */
-  private final class FrequencyBuckets(counter: Counter[Long]) {
+  private final class FrequencyBuckets(key: MetricKey.Frequency, counter: Counter[Long]) {
 
     private val buckets: ConcurrentHashMap[String, BoundInstrument[Long]] =
       new ConcurrentHashMap[String, BoundInstrument[Long]]()
 
-    def bound(key: MetricKey.Frequency, bucket: String): BoundInstrument[Long] = {
-      val existing = buckets.get(bucket)
+    private val bind: JFunction[String, BoundInstrument[Long]] =
+      bucket => new BoundInstrument(counter, frequencyAttributes(key, bucket))
 
-      if (existing ne null) {
-        existing
-      } else {
-        buckets.computeIfAbsent(bucket, _ => new BoundInstrument(counter, frequencyAttributes(key, bucket)))
-      }
-    }
+    def bound(bucket: String): BoundInstrument[Long] =
+      getOrCreate(buckets, bucket, bind)
 
   }
 
