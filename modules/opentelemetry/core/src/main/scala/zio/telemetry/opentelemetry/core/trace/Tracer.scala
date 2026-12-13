@@ -1,7 +1,7 @@
 package zio.telemetry.opentelemetry.core.trace
 
 import io.opentelemetry.api.common.Attributes
-import io.opentelemetry.api.trace.{SpanBuilder, SpanContext, SpanKind, Tracer => JTracer}
+import io.opentelemetry.api.trace.{Span => JSpan, SpanBuilder, SpanContext, SpanKind, Tracer => JTracer}
 import io.opentelemetry.context.Context
 import zio._
 import zio.telemetry.opentelemetry.core.context.internal.ContextStorage
@@ -272,12 +272,18 @@ private[opentelemetry] object Tracer {
         statusMapper: StatusMapper[E, A],
         links: Seq[SpanContext]
       )(f: Span => ZIO[R, E1, A1])(implicit trace: Trace): ZIO[R, E1, A1] =
-        ZIO.acquireReleaseWith {
-          startRoot(spanName, spanKind, attributes, links)
-        } { case (span, _) =>
-          endSpan(span)
-        } { case (span, ctx) =>
-          contextScope(ctx, statusMapper)(f(span))
+        ZIO.suspendSucceed {
+          if (tracer.isEnabled()) {
+            ZIO.acquireReleaseWith {
+              startRoot(spanName, spanKind, attributes, links)
+            } { case (span, _) =>
+              endSpan(span)
+            } { case (span, ctx) =>
+              contextScope(ctx, statusMapper)(f(span))
+            }
+          } else {
+            ctxStorage.locally(Context.root())(f(Span.invalid))
+          }
         }
 
       override def span[R, E, E1 <: E, A, A1 <: A](
@@ -287,16 +293,25 @@ private[opentelemetry] object Tracer {
         statusMapper: StatusMapper[E, A],
         links: Seq[SpanContext]
       )(f: Span => ZIO[R, E1, A1])(implicit trace: Trace): ZIO[R, E1, A1] =
-        for {
-          parentCtx <- ctxStorage.get
-          result    <- ZIO.acquireReleaseWith {
-                         startChild(parentCtx, spanName, spanKind, attributes, links)
-                       } { case (span, _) =>
-                         endSpan(span)
-                       } { case (span, ctx) =>
-                         contextScope(ctx, statusMapper)(f(span))
-                       }
-        } yield result
+        ctxStorage.get.flatMap { parentCtx =>
+          if (tracer.isEnabled()) {
+            ZIO.acquireReleaseWith {
+              startChild(parentCtx, spanName, spanKind, attributes, links)
+            } { case (span, _) =>
+              endSpan(span)
+            } { case (span, ctx) =>
+              contextScope(ctx, statusMapper)(f(span))
+            }
+          } else {
+            val parent = JSpan.fromContext(parentCtx)
+            val child  = noopChild(parent)
+            if (shadowsRecordingSpan(parent)) {
+              ctxStorage.locally(parentCtx.`with`(child.unsafe.asJava))(f(child))
+            } else {
+              f(child)
+            }
+          }
+        }
 
       override def spanScoped[E, A](
         spanName: String,
@@ -305,16 +320,27 @@ private[opentelemetry] object Tracer {
         statusMapper: StatusMapper[E, A],
         links: Seq[SpanContext]
       )(implicit trace: Trace): ZIO[Scope, Nothing, Span] =
-        for {
-          parentCtx  <- ctxStorage.get
-          childSpan  <- startChild(parentCtx, spanName, spanKind, attributes, links)
-          (span, ctx) = childSpan
-          _          <- ctxStorage.locallyScoped(ctx)
-          scope      <- ZIO.scope
-          _          <- scope.addFinalizerExit { exit =>
-                          statusMapper.handle(Span.fromContext(ctx), exit.asInstanceOf[Exit[E, A]]) *> endSpan(span)
-                        }
-        } yield span
+        ctxStorage.get.flatMap { parentCtx =>
+          if (tracer.isEnabled()) {
+            for {
+              childSpan  <- startChild(parentCtx, spanName, spanKind, attributes, links)
+              (span, ctx) = childSpan
+              _          <- ctxStorage.locallyScoped(ctx)
+              scope      <- ZIO.scope
+              _          <- scope.addFinalizerExit { exit =>
+                              statusMapper.handle(Span.fromContext(ctx), exit.asInstanceOf[Exit[E, A]]) *> endSpan(span)
+                            }
+            } yield span
+          } else {
+            val parent = JSpan.fromContext(parentCtx)
+            val child  = noopChild(parent)
+            if (shadowsRecordingSpan(parent)) {
+              ctxStorage.locallyScoped(parentCtx.`with`(child.unsafe.asJava)).as(child)
+            } else {
+              ZIO.succeed(child)
+            }
+          }
+        }
 
       override def spanUnmanaged(
         spanName: String,
@@ -322,12 +348,17 @@ private[opentelemetry] object Tracer {
         attributes: Attributes,
         links: Seq[SpanContext]
       )(implicit trace: Trace): ZIO[Any, Nothing, Span] =
-        for {
-          parentCtx  <- ctxStorage.get
-          childSpan  <- startChild(parentCtx, spanName, spanKind, attributes, links)
-          (span, ctx) = childSpan
-          _          <- ZIO.scoped[Any](ctxStorage.locallyScoped(ctx))
-        } yield span
+        ctxStorage.get.flatMap { parentCtx =>
+          if (tracer.isEnabled()) {
+            for {
+              childSpan  <- startChild(parentCtx, spanName, spanKind, attributes, links)
+              (span, ctx) = childSpan
+              _          <- ZIO.scoped[Any](ctxStorage.locallyScoped(ctx))
+            } yield span
+          } else {
+            ZIO.succeed(noopChild(JSpan.fromContext(parentCtx)))
+          }
+        }
 
       override def continueSpan[R, E, E1 <: E, A, A1 <: A](
         span: Span,
@@ -337,12 +368,19 @@ private[opentelemetry] object Tracer {
         statusMapper: StatusMapper[E, A],
         links: Seq[SpanContext] = Seq.empty
       )(f: Span => ZIO[R, E1, A1])(implicit trace: Trace): ZIO[R, E1, A1] =
-        ZIO.acquireReleaseWith {
-          startChild(Context.root().`with`(span.unsafe.asJava), spanName, spanKind, attributes, links)
-        } { case (childSpan, _) =>
-          endSpan(childSpan)
-        } { case (childSpan, ctx) =>
-          contextScope(ctx, statusMapper)(f(childSpan))
+        ZIO.suspendSucceed {
+          if (tracer.isEnabled()) {
+            ZIO.acquireReleaseWith {
+              startChild(Context.root().`with`(span.unsafe.asJava), spanName, spanKind, attributes, links)
+            } { case (childSpan, _) =>
+              endSpan(childSpan)
+            } { case (childSpan, ctx) =>
+              contextScope(ctx, statusMapper)(f(childSpan))
+            }
+          } else {
+            val child = noopChild(span.unsafe.asJava)
+            ctxStorage.locally(Context.root().`with`(child.unsafe.asJava))(f(child))
+          }
         }
 
       override def unmanagedScope[A](effect: => A)(implicit trace: Trace): Task[A] =
@@ -439,6 +477,21 @@ private[opentelemetry] object Tracer {
                                .startSpan()
                            )
         } yield (Span.make(span), parentCtx.`with`(span))
+
+      // The span OTel's no-op `SpanBuilder` starts: non-recording, with the parent's `SpanContext`.
+      private def noopChild(parent: JSpan): Span = {
+        val parentSpanContext = parent.getSpanContext
+        if (parentSpanContext.isValid) {
+          Span.make(JSpan.wrap(parentSpanContext))
+        } else {
+          Span.invalid
+        }
+      }
+
+      // A no-op child has its parent's `SpanContext`, so installing it in the context is only visible when it hides a
+      // recording span, e.g. one of another OpenTelemetry instance picked up by `autoinstrumented`.
+      private def shadowsRecordingSpan(parent: JSpan): Boolean =
+        parent.isRecording
 
       private implicit class SpanBuilderOps(spanBuilder: SpanBuilder) {
         def addLinks(links: Seq[SpanContext]): SpanBuilder =

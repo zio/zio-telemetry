@@ -179,6 +179,9 @@ trait Span { self =>
 
 private[opentelemetry] object Span {
 
+  val invalid: Span =
+    make(JSpan.getInvalid())
+
   def fromContext(ctx: Context): Span =
     make(JSpan.fromContext(ctx))
 
