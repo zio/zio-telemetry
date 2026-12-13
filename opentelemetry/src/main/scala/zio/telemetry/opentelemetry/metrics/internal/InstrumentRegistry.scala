@@ -137,12 +137,7 @@ private[opentelemetry] object InstrumentRegistry {
    */
   private def getOrCreate[K, V <: AnyRef](cache: ConcurrentHashMap[K, V], key: K, create: JFunction[K, V]): V = {
     val existing = cache.get(key)
-
-    if (existing ne null) {
-      existing
-    } else {
-      cache.computeIfAbsent(key, create)
-    }
+    if (existing ne null) existing else cache.computeIfAbsent(key, create)
   }
 
   /**
