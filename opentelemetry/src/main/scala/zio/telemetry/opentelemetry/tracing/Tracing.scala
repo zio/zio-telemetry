@@ -974,8 +974,6 @@ object Tracing {
               ZIO.succeed(noopChildContext(parentCtx))
             }
 
-          // The context OTel's no-op `SpanBuilder` gives a child: a non-recording span with the parent's `SpanContext`.
-          // It is still installed, as it scopes context changes made inside the span (e.g. `Baggage.set`).
           private def noopChildContext(parentCtx: Context): Context =
             parentCtx.`with`(Span.wrap(Span.fromContext(parentCtx).getSpanContext))
 
