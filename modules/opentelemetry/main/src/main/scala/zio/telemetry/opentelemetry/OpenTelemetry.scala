@@ -179,13 +179,29 @@ object OpenTelemetry {
   /**
    * Use when you want to allow a seamless integration with ZIO runtime and JVM metrics.
    *
-   * By default this layer enables the propagation of ZIO runtime metrics only. For JVM metrics you need to provide
-   * `DefaultJvmMetrics.live.unit`.
+   * Forwards the metrics defined with ZIO's `Metric` API and, by default, enables the ZIO runtime metrics. For JVM
+   * metrics you need to provide `DefaultJvmMetrics.live.unit`.
+   *
+   * @param instrumentationScopeName
+   *   name uniquely identifying the instrumentation scope, such as the instrumentation library, package, or fully
+   *   qualified class name
+   * @param instrumentationVersion
+   *   version of the instrumentation scope (e.g., "1.0.0")
+   * @param schemaUrl
+   *   schema URL
+   * @param runtimeMetrics
+   *   when `true`, enables `RuntimeFlag.RuntimeMetrics`, which makes ZIO update the `zio_fiber_*` metrics (started,
+   *   successes, failures, failure causes, fork locations and a lifetime histogram) on every fiber fork and exit. Each
+   *   update also goes through this bridge, so in applications that fork many fibers this can be a significant share of
+   *   allocation and CPU: in a fork-and-join benchmark it tripled the bytes allocated per fork. When `false`, this
+   *   layer does not enable the flag, and leaves it as it is: if runtime metrics are enabled elsewhere (e.g.
+   *   `Runtime.enableRuntimeMetrics`), they are still recorded and forwarded.
    */
   def enableZioMetrics(
     instrumentationScopeName: String,
     instrumentationVersion: Option[String] = None,
-    schemaUrl: Option[String] = None
+    schemaUrl: Option[String] = None,
+    runtimeMetrics: Boolean = true
   )(implicit trace: Trace): URLayer[core.OpenTelemetry, Unit] = {
     def buildMeter(openTelemetry: JOpenTelemetry) = {
       val builder = openTelemetry.meterBuilder(instrumentationScopeName)
@@ -218,10 +234,13 @@ object OpenTelemetry {
 
     val zioMetricsLayer = ZLayer(ZIO.serviceWith[InstrumentRegistry](OtelMetricListener.zioMetrics(_)))
 
-    Runtime.enableRuntimeMetrics >>>
+    val bridgeLayer =
       registryLayer >>>
-      zioMetricsLayer >>>
-      metricListenerLifecycleLayer
+        zioMetricsLayer >>>
+        metricListenerLifecycleLayer
+
+    if (runtimeMetrics) Runtime.enableRuntimeMetrics >>> bridgeLayer
+    else bridgeLayer
   }
 
 }

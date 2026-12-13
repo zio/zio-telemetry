@@ -333,7 +333,9 @@ object MetricsApp extends ZIOAppDefault {
 
 #### Integration with ZIO metrics
 
-To enable seamless integration with [ZIO metrics](https://zio.dev/reference/observability/metrics/), use the `OpenTelemetry.enableZioMetrics` layer. It takes an instrumentation scope name, an optional version, and an optional schema URL, and it produces `Unit`. If you also need to publish JVM metrics, be sure to include `DefaultJvmMetrics.live.unit`.
+To enable seamless integration with [ZIO metrics](https://zio.dev/reference/observability/metrics/), use the `OpenTelemetry.enableZioMetrics` layer. It takes an instrumentation scope name, an optional version, an optional schema URL, and a `runtimeMetrics` flag that defaults to `true`, and it produces `Unit`. If you also need to publish JVM metrics, be sure to include `DefaultJvmMetrics.live.unit`.
+
+By default the layer also enables the ZIO runtime metrics, which update the `zio_fiber_*` metrics (started, successes, failures, failure causes, fork locations and lifetimes) on every fiber fork and exit. That work runs on the fiber hot path, so an application that forks many fibers pays for it in allocation and CPU. To keep this layer from enabling them, pass `runtimeMetrics = false`. It does not disable runtime metrics: if they are enabled elsewhere, for example with `Runtime.enableRuntimeMetrics`, they are still recorded and forwarded.
 
 ```scala mdoc:compile-only
 import zio._
@@ -342,6 +344,9 @@ import zio.telemetry.opentelemetry.core
 
 val zioMetrics: URLayer[core.OpenTelemetry, Unit] =
   OpenTelemetry.enableZioMetrics("dev.zio.MetricsApp")
+
+val zioMetricsWithoutRuntimeMetrics: URLayer[core.OpenTelemetry, Unit] =
+  OpenTelemetry.enableZioMetrics("dev.zio.MetricsApp", runtimeMetrics = false)
 ```
 
 ### Logging
