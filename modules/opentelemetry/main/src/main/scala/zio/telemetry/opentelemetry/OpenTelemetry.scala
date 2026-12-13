@@ -179,23 +179,16 @@ object OpenTelemetry {
   /**
    * Use when you want to allow a seamless integration with ZIO runtime and JVM metrics.
    *
-   * Forwards the metrics defined with ZIO's `Metric` API and enables the ZIO runtime metrics. Same as
-   * `enableZioMetrics(instrumentationScopeName, instrumentationVersion, schemaUrl, runtimeMetrics = true)`. For JVM
+   * Forwards the metrics defined with ZIO's `Metric` API and, by default, enables the ZIO runtime metrics. For JVM
    * metrics you need to provide `DefaultJvmMetrics.live.unit`.
-   */
-  def enableZioMetrics(
-    instrumentationScopeName: String,
-    instrumentationVersion: Option[String] = None,
-    schemaUrl: Option[String] = None
-  )(implicit trace: Trace): URLayer[core.OpenTelemetry, Unit] =
-    enableZioMetrics(instrumentationScopeName, instrumentationVersion, schemaUrl, runtimeMetrics = true)
-
-  /**
-   * Use when you want to allow a seamless integration with ZIO runtime and JVM metrics.
    *
-   * Forwards the metrics defined with ZIO's `Metric` API. For JVM metrics you need to provide
-   * `DefaultJvmMetrics.live.unit`.
-   *
+   * @param instrumentationScopeName
+   *   name uniquely identifying the instrumentation scope, such as the instrumentation library, package, or fully
+   *   qualified class name
+   * @param instrumentationVersion
+   *   version of the instrumentation scope (e.g., "1.0.0")
+   * @param schemaUrl
+   *   schema URL
    * @param runtimeMetrics
    *   when `true`, enables `RuntimeFlag.RuntimeMetrics`, which makes ZIO update the `zio_fiber_*` metrics (started,
    *   successes, failures, failure causes, fork locations and a lifetime histogram) on every fiber fork and exit. Each
@@ -206,9 +199,9 @@ object OpenTelemetry {
    */
   def enableZioMetrics(
     instrumentationScopeName: String,
-    instrumentationVersion: Option[String],
-    schemaUrl: Option[String],
-    runtimeMetrics: Boolean
+    instrumentationVersion: Option[String] = None,
+    schemaUrl: Option[String] = None,
+    runtimeMetrics: Boolean = true
   )(implicit trace: Trace): URLayer[core.OpenTelemetry, Unit] = {
     def buildMeter(openTelemetry: JOpenTelemetry) = {
       val builder = openTelemetry.meterBuilder(instrumentationScopeName)

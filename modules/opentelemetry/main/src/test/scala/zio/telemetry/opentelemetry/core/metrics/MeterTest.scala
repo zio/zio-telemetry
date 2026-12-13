@@ -293,15 +293,14 @@ object MeterTest extends ZIOSpecDefault {
           meterTestkit <- ZIO.service[MeterTestkit]
           flags        <- ZIO.runtimeFlags
           _            <- counter.increment
-          metric       <- meterTestkit.collectCounterMetrics.map(_.find(_.name == "test_app_counter"))
-          values        = metric.toList.flatMap(_.points.map(_.value))
-        } yield assertTrue(!RuntimeFlags.runtimeMetrics(flags), values == List(1L))
+          metric       <- meterTestkit.collectCounterMetrics.map(_.find(_.name == "test_app_counter").get)
+        } yield assertTrue(!RuntimeFlags.runtimeMetrics(flags), metric.points.map(_.value) == List(1L))
       }
     ).provide(
       MeterTestkit.inMemory,
       OpenTelemetryTestkit.ctxStorageZioFiberRef,
       otelLayer,
-      OpenTelemetry.enableZioMetrics("MeterTest", None, None, runtimeMetrics = false)
+      OpenTelemetry.enableZioMetrics("MeterTest", runtimeMetrics = false)
     )
 
 }
