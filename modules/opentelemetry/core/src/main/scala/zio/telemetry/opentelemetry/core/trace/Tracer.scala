@@ -337,7 +337,7 @@ private[opentelemetry] object Tracer {
             if (shadowsRecordingSpan(parent)) {
               ctxStorage.locallyScoped(parentCtx.`with`(child.unsafe.asJava)).as(child)
             } else {
-              ZIO.succeed(child)
+              Exit.succeed(child)
             }
           }
         }
@@ -356,7 +356,7 @@ private[opentelemetry] object Tracer {
               _          <- ZIO.scoped[Any](ctxStorage.locallyScoped(ctx))
             } yield span
           } else {
-            ZIO.succeed(noopChild(JSpan.fromContext(parentCtx)))
+            Exit.succeed(noopChild(JSpan.fromContext(parentCtx)))
           }
         }
 
