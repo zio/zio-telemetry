@@ -7,7 +7,7 @@ object Dependencies {
     val opentelemetry         = "1.69.0"
     val opencensus            = "0.31.1"
     val scalaCollectionCompat = "2.14.0"
-    val zio                   = "2.1.27"
+    val zio                   = "2.1.28"
     val zioLogging            = "2.5.5"
     val izumiReflect          = "3.0.11"
   }
