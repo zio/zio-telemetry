@@ -1,5 +1,5 @@
 //> using scala "3.9.0"
-//> using dep dev.zio::zio:2.1.27
+//> using dep dev.zio::zio:2.1.28
 //> using dep dev.zio::zio-opentelemetry:3.2.0
 
 import zio.*
