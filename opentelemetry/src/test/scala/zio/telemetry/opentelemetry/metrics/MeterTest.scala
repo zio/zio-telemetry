@@ -420,6 +420,17 @@ object MeterTest extends ZIOSpecDefault {
           point.getAttributes == Attributes(Attribute.string("env", "test"))
         )
       },
+      test("repeated gauge updates export the last value with the key's tags") {
+        val gauge = Metric.gauge("test_tagged_gauge").tagged("env", "test")
+
+        for {
+          reader <- ZIO.service[InMemoryMetricReader]
+          _      <- gauge.update(1.0)
+          _      <- gauge.update(2.5)
+          metric  = reader.collectAllMetrics().asScala.find(_.getName == "test_tagged_gauge").get
+          points  = metric.getDoubleGaugeData.getPoints.asScala.map(p => p.getAttributes -> p.getValue).toList
+        } yield assertTrue(points == List(Attributes(Attribute.string("env", "test")) -> 2.5))
+      },
       test("histogram boundaries should be passed to OTEL") {
         val histogram = Metric.histogram("test_histogram", Boundaries.fromChunk(Chunk(1, 2, 3)))
 

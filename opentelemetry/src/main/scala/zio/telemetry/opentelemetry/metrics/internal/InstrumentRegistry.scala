@@ -81,6 +81,17 @@ private[opentelemetry] object InstrumentRegistry {
               getOrCreateInstrument[Counter, Long](key)(builder.counterLong(key.name, description = key.description))
             )
 
+        private val newGauge: JFunction[MetricKey.Gauge, AtomicDouble] = { key =>
+          val ref             = AtomicDouble(0)
+          val gaugeAttributes = attributes(key.tags)
+
+          val _ = builder.observableGaugeDouble(key.name, description = key.description) { om =>
+            om.record0(ref.get(), gaugeAttributes)
+          }
+
+          ref
+        }
+
         def getCounter(key: MetricKey.Counter): BoundInstrument[Double] =
           getOrCreateBoundInstrument(counters, key, bindCounter)
 
@@ -91,18 +102,7 @@ private[opentelemetry] object InstrumentRegistry {
           getOrCreateBoundInstrument(histograms, key, bindHistogram)
 
         def getGauge(key: MetricKey.Gauge): AtomicDouble =
-          gauges.computeIfAbsent(
-            key,
-            { gaugeKey =>
-              val ref = AtomicDouble(0)
-
-              val _ = builder.observableGaugeDouble(gaugeKey.name, description = gaugeKey.description) { om =>
-                om.record0(ref.get(), attributes(gaugeKey.tags))
-              }
-
-              ref
-            }
-          )
+          gauges.computeIfAbsent(key, newGauge)
 
         private def getOrCreateInstrument[I[_] <: Instrument[?], A](
           key: MetricKey[MetricKeyType]

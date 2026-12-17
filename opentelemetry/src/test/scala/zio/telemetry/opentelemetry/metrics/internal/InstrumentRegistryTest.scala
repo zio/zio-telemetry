@@ -1,5 +1,6 @@
 package zio.telemetry.opentelemetry.metrics.internal
 
+import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader
 import zio._
 import zio.metrics.MetricKey
 import zio.metrics.MetricKeyType.Histogram.Boundaries
@@ -7,6 +8,8 @@ import zio.telemetry.opentelemetry.common.{Attribute, Attributes}
 import zio.telemetry.opentelemetry.context.ContextStorage
 import zio.telemetry.opentelemetry.metrics.MeterTest
 import zio.test.{TestEnvironment, ZIOSpecDefault, _}
+
+import scala.jdk.CollectionConverters._
 
 object InstrumentRegistryTest extends ZIOSpecDefault {
 
@@ -53,6 +56,22 @@ object InstrumentRegistryTest extends ZIOSpecDefault {
               hit.attributes == bucket("hit"),
               miss.attributes == bucket("miss")
             )
+          }
+        },
+        test("creates a gauge once per key") {
+          val key = MetricKey.gauge("test_registry_gauge").tagged("env", "test")
+
+          for {
+            reader   <- ZIO.service[InMemoryMetricReader]
+            registry <- ZIO.service[InstrumentRegistry]
+          } yield {
+            registry.getGauge(key).set(1.0)
+            registry.getGauge(key).incrementBy(2.0)
+
+            val metric = reader.collectAllMetrics().asScala.find(_.getName == "test_registry_gauge").get
+            val points = metric.getDoubleGaugeData.getPoints.asScala.map(p => p.getAttributes -> p.getValue).toList
+
+            assertTrue(points == List(Attributes(Attribute.string("env", "test")) -> 3.0))
           }
         }
       ).provide(
