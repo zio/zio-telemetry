@@ -17,12 +17,10 @@ object InstrumentRegistryTest extends ZIOSpecDefault {
           val key = MetricKey.counter("test_bound_counter").tagged("env", "test")
 
           ZIO.serviceWith[InstrumentRegistry] { registry =>
-            val first  = registry.boundCounter(key)
-            val second = registry.boundCounter(key)
+            val first = registry.getCounter(key)
 
             assertTrue(
-              first eq second,
-              first.instrument eq registry.getCounter(key),
+              first eq registry.getCounter(key),
               first.attributes == Attributes(Attribute.string("env", "test"))
             )
           }
@@ -31,11 +29,10 @@ object InstrumentRegistryTest extends ZIOSpecDefault {
           val key = MetricKey.histogram("test_bound_histogram", Boundaries.fromChunk(Chunk(1.0)))
 
           ZIO.serviceWith[InstrumentRegistry] { registry =>
-            val first = registry.boundHistogram(key)
+            val first = registry.getHistogram(key)
 
             assertTrue(
-              first eq registry.boundHistogram(key),
-              first.instrument eq registry.getHistogram(key),
+              first eq registry.getHistogram(key),
               first.attributes == Attributes.empty
             )
           }
@@ -46,14 +43,13 @@ object InstrumentRegistryTest extends ZIOSpecDefault {
           def bucket(value: String) = Attributes(Attribute.string("env", "test"), Attribute.string("bucket", value))
 
           ZIO.serviceWith[InstrumentRegistry] { registry =>
-            val hit  = registry.boundFrequency(key, "hit")
-            val miss = registry.boundFrequency(key, "miss")
+            val hit  = registry.getFrequencyCounter(key, "hit")
+            val miss = registry.getFrequencyCounter(key, "miss")
 
             assertTrue(
-              hit eq registry.boundFrequency(key, "hit"),
+              hit eq registry.getFrequencyCounter(key, "hit"),
               hit ne miss,
               hit.instrument eq miss.instrument,
-              hit.instrument eq registry.getFrequencyCounter(key),
               hit.attributes == bucket("hit"),
               miss.attributes == bucket("miss")
             )

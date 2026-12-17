@@ -10,22 +10,13 @@ import java.util.function.{Function => JFunction}
 
 trait InstrumentRegistry {
 
-  def getCounter(key: MetricKey.Counter): Counter[Double]
+  def getCounter(key: MetricKey.Counter): BoundInstrument[Double]
 
-  def getFrequencyCounter(key: MetricKey.Frequency): Counter[Long]
+  def getFrequencyCounter(key: MetricKey.Frequency, bucket: String): BoundInstrument[Long]
 
-  def getHistogram(key: MetricKey.Histogram): Histogram[Double]
+  def getHistogram(key: MetricKey.Histogram): BoundInstrument[Double]
 
   def getGauge(key: MetricKey.Gauge): AtomicDouble
-
-  def boundCounter(key: MetricKey.Counter): BoundInstrument[Double] =
-    new BoundInstrument(getCounter(key), attributes(key.tags))
-
-  def boundFrequency(key: MetricKey.Frequency, bucket: String): BoundInstrument[Long] =
-    new BoundInstrument(getFrequencyCounter(key), frequencyAttributes(key, bucket))
-
-  def boundHistogram(key: MetricKey.Histogram): BoundInstrument[Double] =
-    new BoundInstrument(getHistogram(key), attributes(key.tags))
 
 }
 
@@ -62,28 +53,42 @@ private[opentelemetry] object InstrumentRegistry {
           new ConcurrentHashMap[MetricKey.Frequency, FrequencyBuckets]()
 
         private val bindCounter: JFunction[MetricKey.Counter, BoundInstrument[Double]] =
-          key => new BoundInstrument(getCounter(key), attributes(key.tags))
+          key =>
+            new BoundInstrument(
+              getOrCreateInstrument[Counter, Double](key)(
+                builder.counterDouble(key.name, description = key.description)
+              ),
+              attributes(key.tags)
+            )
 
         private val bindHistogram: JFunction[MetricKey.Histogram, BoundInstrument[Double]] =
-          key => new BoundInstrument(getHistogram(key), attributes(key.tags))
+          key =>
+            new BoundInstrument(
+              getOrCreateInstrument[Histogram, Double](key)(
+                builder.histogramDouble(
+                  key.name,
+                  description = key.description,
+                  boundaries = Some(key.keyType.boundaries.values)
+                )
+              ),
+              attributes(key.tags)
+            )
 
         private val newFrequencyBuckets: JFunction[MetricKey.Frequency, FrequencyBuckets] =
-          key => new FrequencyBuckets(key, getFrequencyCounter(key))
-
-        def getCounter(key: MetricKey.Counter): Counter[Double] =
-          getOrCreateInstrument[Counter, Double](key)(builder.counterDouble(key.name, description = key.description))
-
-        def getFrequencyCounter(key: MetricKey.Frequency): Counter[Long] =
-          getOrCreateInstrument[Counter, Long](key)(builder.counterLong(key.name, description = key.description))
-
-        def getHistogram(key: MetricKey.Histogram): Histogram[Double] =
-          getOrCreateInstrument[Histogram, Double](key)(
-            builder.histogramDouble(
-              key.name,
-              description = key.description,
-              boundaries = Some(key.keyType.boundaries.values)
+          key =>
+            new FrequencyBuckets(
+              key,
+              getOrCreateInstrument[Counter, Long](key)(builder.counterLong(key.name, description = key.description))
             )
-          )
+
+        def getCounter(key: MetricKey.Counter): BoundInstrument[Double] =
+          getOrCreateBoundInstrument(counters, key, bindCounter)
+
+        def getFrequencyCounter(key: MetricKey.Frequency, bucket: String): BoundInstrument[Long] =
+          getOrCreateBoundInstrument(frequencies, key, newFrequencyBuckets).bound(bucket)
+
+        def getHistogram(key: MetricKey.Histogram): BoundInstrument[Double] =
+          getOrCreateBoundInstrument(histograms, key, bindHistogram)
 
         def getGauge(key: MetricKey.Gauge): AtomicDouble =
           gauges.computeIfAbsent(
@@ -98,18 +103,6 @@ private[opentelemetry] object InstrumentRegistry {
               ref
             }
           )
-
-        override def boundCounter(key: MetricKey.Counter): BoundInstrument[Double] =
-          getOrCreateBoundInstrument(counters, key, bindCounter)
-
-        override def boundHistogram(key: MetricKey.Histogram): BoundInstrument[Double] =
-          getOrCreateBoundInstrument(histograms, key, bindHistogram)
-
-        override def boundFrequency(
-          key: MetricKey.Frequency,
-          bucket: String
-        ): BoundInstrument[Long] =
-          getOrCreateBoundInstrument(frequencies, key, newFrequencyBuckets).bound(bucket)
 
         private def getOrCreateInstrument[I[_] <: Instrument[?], A](
           key: MetricKey[MetricKeyType]

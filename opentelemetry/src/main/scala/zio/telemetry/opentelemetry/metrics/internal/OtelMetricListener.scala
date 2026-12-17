@@ -22,17 +22,17 @@ private[opentelemetry] object OtelMetricListener {
         override def updateHistogram(key: MetricKey[MetricKeyType.Histogram], value: Double)(implicit
           unsafe: Unsafe
         ): Unit =
-          registry.boundHistogram(key).record(value)
+          registry.getHistogram(key).record(value)
 
         override def updateCounter(key: MetricKey[MetricKeyType.Counter], value: Double)(implicit
           unsafe: Unsafe
         ): Unit =
-          registry.boundCounter(key).record(value)
+          registry.getCounter(key).record(value)
 
         override def updateFrequency(key: MetricKey[MetricKeyType.Frequency], value: String)(implicit
           unsafe: Unsafe
         ): Unit =
-          registry.boundFrequency(key, value).record(1L)
+          registry.getFrequencyCounter(key, value).record(1L)
 
         // TODO: implement. One of the candidates to look at for inspiration is the micrometer library.
         override def updateSummary(key: MetricKey[MetricKeyType.Summary], value: Double, instant: Instant)(implicit
