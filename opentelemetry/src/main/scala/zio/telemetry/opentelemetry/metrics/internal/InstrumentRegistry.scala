@@ -18,13 +18,13 @@ trait InstrumentRegistry {
 
   def getGauge(key: MetricKey.Gauge): AtomicDouble
 
-  private[opentelemetry] def boundCounter(key: MetricKey.Counter): BoundInstrument[Double] =
+  def boundCounter(key: MetricKey.Counter): BoundInstrument[Double] =
     new BoundInstrument(getCounter(key), attributes(key.tags))
 
-  private[opentelemetry] def boundFrequency(key: MetricKey.Frequency, bucket: String): BoundInstrument[Long] =
+  def boundFrequency(key: MetricKey.Frequency, bucket: String): BoundInstrument[Long] =
     new BoundInstrument(getFrequencyCounter(key), frequencyAttributes(key, bucket))
 
-  private[opentelemetry] def boundHistogram(key: MetricKey.Histogram): BoundInstrument[Double] =
+  def boundHistogram(key: MetricKey.Histogram): BoundInstrument[Double] =
     new BoundInstrument(getHistogram(key), attributes(key.tags))
 
 }
@@ -32,7 +32,7 @@ trait InstrumentRegistry {
 /**
  * An instrument with the attributes of one ZIO metric key (and frequency bucket), so recording builds nothing.
  */
-private[opentelemetry] final class BoundInstrument[A](
+final class BoundInstrument[A](
   val instrument: Instrument[A],
   val attributes: api.common.Attributes
 ) {
@@ -102,13 +102,13 @@ private[opentelemetry] object InstrumentRegistry {
             }
           )
 
-        override private[opentelemetry] def boundCounter(key: MetricKey.Counter): BoundInstrument[Double] =
+        override def boundCounter(key: MetricKey.Counter): BoundInstrument[Double] =
           getOrCreateBoundInstrument(counters, key, bindCounter)
 
-        override private[opentelemetry] def boundHistogram(key: MetricKey.Histogram): BoundInstrument[Double] =
+        override def boundHistogram(key: MetricKey.Histogram): BoundInstrument[Double] =
           getOrCreateBoundInstrument(histograms, key, bindHistogram)
 
-        override private[opentelemetry] def boundFrequency(
+        override def boundFrequency(
           key: MetricKey.Frequency,
           bucket: String
         ): BoundInstrument[Long] =
