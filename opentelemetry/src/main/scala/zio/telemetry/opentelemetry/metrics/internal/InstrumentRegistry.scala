@@ -2,8 +2,8 @@ package zio.telemetry.opentelemetry.metrics.internal
 
 import io.opentelemetry.api
 import zio._
-import zio.metrics.{MetricKey, MetricKeyType}
-import zio.telemetry.opentelemetry.metrics.{Counter, Histogram}
+import zio.metrics.MetricKey
+import zio.telemetry.opentelemetry.metrics.Counter
 
 import java.util.concurrent.ConcurrentHashMap
 import java.util.function.{Function => JFunction}
@@ -37,9 +37,6 @@ private[opentelemetry] object InstrumentRegistry {
         builder <- ZIO.service[Instrument.Builder]
       } yield new InstrumentRegistry {
 
-        val map: ConcurrentHashMap[MetricKey[MetricKeyType], Instrument[?]] =
-          new ConcurrentHashMap[MetricKey[MetricKeyType], Instrument[?]]()
-
         val gauges: ConcurrentHashMap[MetricKey.Gauge, AtomicDouble] =
           new ConcurrentHashMap[MetricKey.Gauge, AtomicDouble]()
 
@@ -54,32 +51,21 @@ private[opentelemetry] object InstrumentRegistry {
 
         private val bindCounter: JFunction[MetricKey.Counter, BoundInstrument[Double]] =
           key =>
-            new BoundInstrument(
-              getOrCreateInstrument[Counter, Double](key)(
-                builder.counterDouble(key.name, description = key.description)
-              ),
-              attributes(key.tags)
-            )
+            new BoundInstrument(builder.counterDouble(key.name, description = key.description), attributes(key.tags))
 
         private val bindHistogram: JFunction[MetricKey.Histogram, BoundInstrument[Double]] =
           key =>
             new BoundInstrument(
-              getOrCreateInstrument[Histogram, Double](key)(
-                builder.histogramDouble(
-                  key.name,
-                  description = key.description,
-                  boundaries = Some(key.keyType.boundaries.values)
-                )
+              builder.histogramDouble(
+                key.name,
+                description = key.description,
+                boundaries = Some(key.keyType.boundaries.values)
               ),
               attributes(key.tags)
             )
 
         private val newFrequencyBuckets: JFunction[MetricKey.Frequency, FrequencyBuckets] =
-          key =>
-            new FrequencyBuckets(
-              key,
-              getOrCreateInstrument[Counter, Long](key)(builder.counterLong(key.name, description = key.description))
-            )
+          key => new FrequencyBuckets(key, builder.counterLong(key.name, description = key.description))
 
         private val newGauge: JFunction[MetricKey.Gauge, AtomicDouble] = { key =>
           val ref             = AtomicDouble(0)
@@ -103,20 +89,6 @@ private[opentelemetry] object InstrumentRegistry {
 
         def getGauge(key: MetricKey.Gauge): AtomicDouble =
           getOrCreate(gauges, key, newGauge)
-
-        private def getOrCreateInstrument[I[_] <: Instrument[?], A](
-          key: MetricKey[MetricKeyType]
-        )(build: => I[A]): I[A] = {
-          var value = map.get(key)
-
-          if (value eq null) {
-            val counter = build
-            map.putIfAbsent(key, counter)
-            value = map.get(key)
-          }
-
-          value.asInstanceOf[I[A]]
-        }
 
         private def getOrCreate[K, V](
           cache: ConcurrentHashMap[K, V],
