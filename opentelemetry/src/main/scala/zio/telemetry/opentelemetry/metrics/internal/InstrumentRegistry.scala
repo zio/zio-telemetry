@@ -93,16 +93,16 @@ private[opentelemetry] object InstrumentRegistry {
         }
 
         def getCounter(key: MetricKey.Counter): BoundInstrument[Double] =
-          getOrCreateBoundInstrument(counters, key, bindCounter)
+          getOrCreate(counters, key, bindCounter)
 
         def getFrequencyCounter(key: MetricKey.Frequency, bucket: String): BoundInstrument[Long] =
-          getOrCreateBoundInstrument(frequencies, key, newFrequencyBuckets).bound(bucket)
+          getOrCreate(frequencies, key, newFrequencyBuckets).bound(bucket)
 
         def getHistogram(key: MetricKey.Histogram): BoundInstrument[Double] =
-          getOrCreateBoundInstrument(histograms, key, bindHistogram)
+          getOrCreate(histograms, key, bindHistogram)
 
         def getGauge(key: MetricKey.Gauge): AtomicDouble =
-          gauges.computeIfAbsent(key, newGauge)
+          getOrCreate(gauges, key, newGauge)
 
         private def getOrCreateInstrument[I[_] <: Instrument[?], A](
           key: MetricKey[MetricKeyType]
@@ -118,13 +118,13 @@ private[opentelemetry] object InstrumentRegistry {
           value.asInstanceOf[I[A]]
         }
 
-        private def getOrCreateBoundInstrument[K, V <: AnyRef](
+        private def getOrCreate[K, V](
           cache: ConcurrentHashMap[K, V],
           key: K,
           create: JFunction[K, V]
         ): V = {
           val existing = cache.get(key)
-          if (existing ne null) existing else cache.computeIfAbsent(key, create)
+          if (existing != null) existing else cache.computeIfAbsent(key, create)
         }
 
         private final class FrequencyBuckets(key: MetricKey.Frequency, counter: Counter[Long]) {
@@ -136,7 +136,7 @@ private[opentelemetry] object InstrumentRegistry {
             bucket => new BoundInstrument(counter, frequencyAttributes(key, bucket))
 
           def bound(bucket: String): BoundInstrument[Long] =
-            getOrCreateBoundInstrument(buckets, bucket, bind)
+            getOrCreate(buckets, bucket, bind)
 
         }
 
