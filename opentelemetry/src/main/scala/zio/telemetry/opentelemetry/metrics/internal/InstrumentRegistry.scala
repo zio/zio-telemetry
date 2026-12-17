@@ -29,9 +29,6 @@ trait InstrumentRegistry {
 
 }
 
-/**
- * An instrument with the attributes of one ZIO metric key (and frequency bucket), so recording builds nothing.
- */
 final class BoundInstrument[A](
   val instrument: Instrument[A],
   val attributes: api.common.Attributes
@@ -128,10 +125,6 @@ private[opentelemetry] object InstrumentRegistry {
           value.asInstanceOf[I[A]]
         }
 
-        /**
-         * `create` is built once by the caller, so a hit allocates nothing (a by-name argument would allocate a closure
-         * per call). The `get` comes first because `computeIfAbsent` can lock the bin even when the key is present.
-         */
         private def getOrCreateBoundInstrument[K, V <: AnyRef](
           cache: ConcurrentHashMap[K, V],
           key: K,
@@ -141,9 +134,6 @@ private[opentelemetry] object InstrumentRegistry {
           if (existing ne null) existing else cache.computeIfAbsent(key, create)
         }
 
-        /**
-         * The counter of one frequency key, bound once per bucket value.
-         */
         private final class FrequencyBuckets(key: MetricKey.Frequency, counter: Counter[Long]) {
 
           private val buckets: ConcurrentHashMap[String, BoundInstrument[Long]] =
