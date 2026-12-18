@@ -610,12 +610,16 @@ object Tracing {
             links: Seq[SpanContext] = Seq.empty
           )(zio: => ZIO[R, E1, A1])(implicit trace: Trace): ZIO[R, E1, A1] =
             extractContext(propagator, carrier).flatMap { context =>
-              ZIO.acquireReleaseWith {
-                createChild(context, spanName, spanKind, attributes, links)
-              } { case (endSpan, _) =>
-                endSpan
-              } { case (_, ctx) =>
-                finalizeSpanUsingEffect(zio, ctx, statusMapper)
+              if (tracer.isEnabled()) {
+                ZIO.acquireReleaseWith {
+                  createChild(context, spanName, spanKind, attributes, links)
+                } { case (endSpan, _) =>
+                  endSpan
+                } { case (_, ctx) =>
+                  finalizeSpanUsingEffect(zio, ctx, statusMapper)
+                }
+              } else {
+                ctxStorage.locally(noopChildContext(context))(zio)
               }
             }
 
@@ -642,12 +646,18 @@ object Tracing {
             statusMapper: StatusMapper[E, A] = StatusMapper.default,
             links: Seq[SpanContext] = Seq.empty
           )(zio: => ZIO[R, E1, A1])(implicit trace: Trace): ZIO[R, E1, A1] =
-            ZIO.acquireReleaseWith {
-              createRoot(spanName, spanKind, attributes, links)
-            } { case (endSpan, _) =>
-              endSpan
-            } { case (_, ctx) =>
-              finalizeSpanUsingEffect(zio, ctx, statusMapper)
+            ZIO.suspendSucceed {
+              if (tracer.isEnabled()) {
+                ZIO.acquireReleaseWith {
+                  createRoot(spanName, spanKind, attributes, links)
+                } { case (endSpan, _) =>
+                  endSpan
+                } { case (_, ctx) =>
+                  finalizeSpanUsingEffect(zio, ctx, statusMapper)
+                }
+              } else {
+                ctxStorage.locally(noopChildContext(Context.root()))(zio)
+              }
             }
 
           override def span[R, E, E1 <: E, A, A1 <: A](
@@ -658,12 +668,16 @@ object Tracing {
             links: Seq[SpanContext] = Seq.empty
           )(zio: => ZIO[R, E1, A1])(implicit trace: Trace): ZIO[R, E1, A1] =
             getCurrentContextUnsafe.flatMap { old =>
-              ZIO.acquireReleaseWith {
-                createChild(old, spanName, spanKind, attributes, links)
-              } { case (endSpan, _) =>
-                endSpan
-              } { case (_, ctx) =>
-                finalizeSpanUsingEffect(zio, ctx, statusMapper)
+              if (tracer.isEnabled()) {
+                ZIO.acquireReleaseWith {
+                  createChild(old, spanName, spanKind, attributes, links)
+                } { case (endSpan, _) =>
+                  endSpan
+                } { case (_, ctx) =>
+                  finalizeSpanUsingEffect(zio, ctx, statusMapper)
+                }
+              } else {
+                ctxStorage.locally(noopChildContext(old))(zio)
               }
             }
 
@@ -675,20 +689,24 @@ object Tracing {
             links: Seq[SpanContext]
           )(implicit trace: Trace): ZIO[Scope, Nothing, Unit] =
             getCurrentContextUnsafe.flatMap { old =>
-              ZIO.acquireReleaseExit {
-                for {
-                  childUnsafe <- createChild(old, spanName, spanKind, attributes, links)
-                  (_, ctx)     = childUnsafe
-                  _           <- ctxStorage.locallyScoped(ctx)
-                } yield childUnsafe
-              } { case ((endSpan, ctx), exit) =>
-                val setStatus = exit match {
-                  case Exit.Success(_)     => ZIO.unit
-                  case Exit.Failure(cause) => setFailureStatus(Span.fromContext(ctx), cause, statusMapper)
-                }
+              if (tracer.isEnabled()) {
+                ZIO.acquireReleaseExit {
+                  for {
+                    childUnsafe <- createChild(old, spanName, spanKind, attributes, links)
+                    (_, ctx)     = childUnsafe
+                    _           <- ctxStorage.locallyScoped(ctx)
+                  } yield childUnsafe
+                } { case ((endSpan, ctx), exit) =>
+                  val setStatus = exit match {
+                    case Exit.Success(_)     => ZIO.unit
+                    case Exit.Failure(cause) => setFailureStatus(Span.fromContext(ctx), cause, statusMapper)
+                  }
 
-                setStatus *> endSpan
-              }.unit
+                  setStatus *> endSpan
+                }.unit
+              } else {
+                ctxStorage.locallyScoped(noopChildContext(old))
+              }
             }
 
           override def spanUnsafe(
@@ -754,12 +772,19 @@ object Tracing {
             statusMapper: StatusMapper[E, A] = StatusMapper.default,
             links: Seq[SpanContext] = Seq.empty
           )(zio: => ZIO[R, E1, A1])(implicit trace: Trace): ZIO[R, E1, A1] =
-            ZIO.acquireReleaseWith {
-              createChild(Context.root().`with`(span), spanName, spanKind, attributes, links)
-            } { case (endSpan, _) =>
-              endSpan
-            } { case (_, ctx) =>
-              finalizeSpanUsingEffect(zio, ctx, statusMapper)
+            ZIO.suspendSucceed {
+              val parentCtx = Context.root().`with`(span)
+              if (tracer.isEnabled()) {
+                ZIO.acquireReleaseWith {
+                  createChild(parentCtx, spanName, spanKind, attributes, links)
+                } { case (endSpan, _) =>
+                  endSpan
+                } { case (_, ctx) =>
+                  finalizeSpanUsingEffect(zio, ctx, statusMapper)
+                }
+              } else {
+                ctxStorage.locally(noopChildContext(parentCtx))(zio)
+              }
             }
 
           override def addEvent(name: String)(implicit trace: Trace): UIO[Unit] =
@@ -929,21 +954,28 @@ object Tracing {
             attributes: Attributes,
             links: Seq[SpanContext]
           )(implicit trace: Trace): UIO[Context] =
-            for {
-              nanos         <- currentNanos
-              allAttributes <- injectLogAnnotations(attributes)
-              span          <-
-                ZIO.succeed(
-                  tracer
-                    .spanBuilder(spanName)
-                    .setParent(parentCtx)
-                    .setAllAttributes(allAttributes)
-                    .setSpanKind(spanKind)
-                    .setStartTimestamp(nanos, TimeUnit.NANOSECONDS)
-                    .addLinks(links)
-                    .startSpan()
-                )
-            } yield parentCtx.`with`(span)
+            if (tracer.isEnabled()) {
+              for {
+                nanos         <- currentNanos
+                allAttributes <- injectLogAnnotations(attributes)
+                span          <-
+                  ZIO.succeed(
+                    tracer
+                      .spanBuilder(spanName)
+                      .setParent(parentCtx)
+                      .setAllAttributes(allAttributes)
+                      .setSpanKind(spanKind)
+                      .setStartTimestamp(nanos, TimeUnit.NANOSECONDS)
+                      .addLinks(links)
+                      .startSpan()
+                  )
+              } yield parentCtx.`with`(span)
+            } else {
+              ZIO.succeed(noopChildContext(parentCtx))
+            }
+
+          private def noopChildContext(parentCtx: Context): Context =
+            parentCtx.`with`(Span.wrap(Span.fromContext(parentCtx).getSpanContext))
 
           private def endSpan(span: Span)(implicit trace: Trace): UIO[Unit] =
             currentNanos.flatMap(nanos => ZIO.succeed(span.end(nanos, TimeUnit.NANOSECONDS)))
