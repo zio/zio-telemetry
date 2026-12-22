@@ -381,6 +381,56 @@ object MeterTest extends ZIOSpecDefault {
           point   = metric.getLongSumData.getPoints.asScala.head
         } yield assertTrue(point.getValue == 1L, point.getAttributes == Attributes(Attribute.string("bucket", "hit")))
       },
+      test("repeated counter updates export the sum with the key's tags") {
+        val counter = Metric.counterDouble("test_tagged_counter").tagged("env", "test")
+
+        for {
+          reader <- ZIO.service[InMemoryMetricReader]
+          _      <- counter.update(1.0).repeatN(2)
+          metric  = reader.collectAllMetrics().asScala.find(_.getName == "test_tagged_counter").get
+          points  = metric.getDoubleSumData.getPoints.asScala.map(p => p.getAttributes -> p.getValue).toList
+        } yield assertTrue(points == List(Attributes(Attribute.string("env", "test")) -> 3.0))
+      },
+      test("repeated frequency updates export one point per bucket with the key's tags") {
+        val frequency = Metric.frequency("test_tagged_frequency").tagged("env", "test")
+
+        def bucket(value: String) = Attributes(Attribute.string("env", "test"), Attribute.string("bucket", value))
+
+        for {
+          reader <- ZIO.service[InMemoryMetricReader]
+          _      <- frequency.update("hit").repeatN(1)
+          _      <- frequency.update("miss")
+          metric  = reader.collectAllMetrics().asScala.find(_.getName == "test_tagged_frequency").get
+          points  = metric.getLongSumData.getPoints.asScala.map(p => p.getAttributes -> p.getValue).toMap
+        } yield assertTrue(points == Map(bucket("hit") -> 2L, bucket("miss") -> 1L))
+      },
+      test("repeated histogram updates export every value with the key's tags") {
+        val histogram =
+          Metric.histogram("test_tagged_histogram", Boundaries.fromChunk(Chunk(1.0, 2.0))).tagged("env", "test")
+
+        for {
+          reader <- ZIO.service[InMemoryMetricReader]
+          _      <- histogram.update(1.5)
+          _      <- histogram.update(2.5)
+          metric  = reader.collectAllMetrics().asScala.find(_.getName == "test_tagged_histogram").get
+          point   = metric.getHistogramData.getPoints.asScala.head
+        } yield assertTrue(
+          point.getCount == 2L,
+          point.getSum == 4.0,
+          point.getAttributes == Attributes(Attribute.string("env", "test"))
+        )
+      },
+      test("repeated gauge updates export the last value with the key's tags") {
+        val gauge = Metric.gauge("test_tagged_gauge").tagged("env", "test")
+
+        for {
+          reader <- ZIO.service[InMemoryMetricReader]
+          _      <- gauge.update(1.0)
+          _      <- gauge.update(2.5)
+          metric  = reader.collectAllMetrics().asScala.find(_.getName == "test_tagged_gauge").get
+          points  = metric.getDoubleGaugeData.getPoints.asScala.map(p => p.getAttributes -> p.getValue).toList
+        } yield assertTrue(points == List(Attributes(Attribute.string("env", "test")) -> 2.5))
+      },
       test("histogram boundaries should be passed to OTEL") {
         val histogram = Metric.histogram("test_histogram", Boundaries.fromChunk(Chunk(1, 2, 3)))
 
