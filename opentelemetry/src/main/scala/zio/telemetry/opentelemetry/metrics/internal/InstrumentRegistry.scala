@@ -1,20 +1,31 @@
 package zio.telemetry.opentelemetry.metrics.internal
 
+import io.opentelemetry.api
 import zio._
-import zio.metrics.{MetricKey, MetricKeyType}
-import zio.telemetry.opentelemetry.metrics.{Counter, Histogram}
+import zio.metrics.MetricKey
+import zio.telemetry.opentelemetry.metrics.Counter
 
 import java.util.concurrent.ConcurrentHashMap
+import java.util.function.{Function => JFunction}
 
 trait InstrumentRegistry {
 
-  def getCounter(key: MetricKey.Counter): Counter[Double]
+  def getCounter(key: MetricKey.Counter): BoundInstrument[Double]
 
-  def getFrequencyCounter(key: MetricKey.Frequency): Counter[Long]
+  def getFrequencyCounter(key: MetricKey.Frequency, bucket: String): BoundInstrument[Long]
 
-  def getHistogram(key: MetricKey.Histogram): Histogram[Double]
+  def getHistogram(key: MetricKey.Histogram): BoundInstrument[Double]
 
   def getGauge(key: MetricKey.Gauge): AtomicDouble
+
+}
+
+final class BoundInstrument[A](
+  val instrument: Instrument[A],
+  val attributes: api.common.Attributes
+) {
+
+  def record(value: A): Unit = instrument.record0(value, attributes)
 
 }
 
@@ -26,53 +37,79 @@ private[opentelemetry] object InstrumentRegistry {
         builder <- ZIO.service[Instrument.Builder]
       } yield new InstrumentRegistry {
 
-        val map: ConcurrentHashMap[MetricKey[MetricKeyType], Instrument[?]] =
-          new ConcurrentHashMap[MetricKey[MetricKeyType], Instrument[?]]()
-
         val gauges: ConcurrentHashMap[MetricKey.Gauge, AtomicDouble] =
           new ConcurrentHashMap[MetricKey.Gauge, AtomicDouble]()
 
-        def getCounter(key: MetricKey.Counter): Counter[Double] =
-          getOrCreateInstrument[Counter, Double](key)(builder.counterDouble(key.name, description = key.description))
+        private val counters: ConcurrentHashMap[MetricKey.Counter, BoundInstrument[Double]] =
+          new ConcurrentHashMap[MetricKey.Counter, BoundInstrument[Double]]()
 
-        def getFrequencyCounter(key: MetricKey.Frequency): Counter[Long] =
-          getOrCreateInstrument[Counter, Long](key)(builder.counterLong(key.name, description = key.description))
+        private val histograms: ConcurrentHashMap[MetricKey.Histogram, BoundInstrument[Double]] =
+          new ConcurrentHashMap[MetricKey.Histogram, BoundInstrument[Double]]()
 
-        def getHistogram(key: MetricKey.Histogram): Histogram[Double] =
-          getOrCreateInstrument[Histogram, Double](key)(
-            builder.histogramDouble(
-              key.name,
-              description = key.description,
-              boundaries = Some(key.keyType.boundaries.values)
+        private val frequencies: ConcurrentHashMap[MetricKey.Frequency, FrequencyBuckets] =
+          new ConcurrentHashMap[MetricKey.Frequency, FrequencyBuckets]()
+
+        private val bindCounter: JFunction[MetricKey.Counter, BoundInstrument[Double]] =
+          key =>
+            new BoundInstrument(builder.counterDouble(key.name, description = key.description), attributes(key.tags))
+
+        private val bindHistogram: JFunction[MetricKey.Histogram, BoundInstrument[Double]] =
+          key =>
+            new BoundInstrument(
+              builder.histogramDouble(
+                key.name,
+                description = key.description,
+                boundaries = Some(key.keyType.boundaries.values)
+              ),
+              attributes(key.tags)
             )
-          )
 
-        def getGauge(key: MetricKey.Gauge): AtomicDouble =
-          gauges.computeIfAbsent(
-            key,
-            { gaugeKey =>
-              val ref = AtomicDouble(0)
+        private val newFrequencyBuckets: JFunction[MetricKey.Frequency, FrequencyBuckets] =
+          key => new FrequencyBuckets(key, builder.counterLong(key.name, description = key.description))
 
-              val _ = builder.observableGaugeDouble(gaugeKey.name, description = gaugeKey.description) { om =>
-                om.record0(ref.get(), attributes(gaugeKey.tags))
-              }
+        private val newGauge: JFunction[MetricKey.Gauge, AtomicDouble] = { key =>
+          val ref             = AtomicDouble(0)
+          val gaugeAttributes = attributes(key.tags)
 
-              ref
-            }
-          )
-
-        private def getOrCreateInstrument[I[_] <: Instrument[?], A](
-          key: MetricKey[MetricKeyType]
-        )(build: => I[A]): I[A] = {
-          var value = map.get(key)
-
-          if (value eq null) {
-            val counter = build
-            map.putIfAbsent(key, counter)
-            value = map.get(key)
+          val _ = builder.observableGaugeDouble(key.name, description = key.description) { om =>
+            om.record0(ref.get(), gaugeAttributes)
           }
 
-          value.asInstanceOf[I[A]]
+          ref
+        }
+
+        def getCounter(key: MetricKey.Counter): BoundInstrument[Double] =
+          getOrCreate(counters, key, bindCounter)
+
+        def getFrequencyCounter(key: MetricKey.Frequency, bucket: String): BoundInstrument[Long] =
+          getOrCreate(frequencies, key, newFrequencyBuckets).bound(bucket)
+
+        def getHistogram(key: MetricKey.Histogram): BoundInstrument[Double] =
+          getOrCreate(histograms, key, bindHistogram)
+
+        def getGauge(key: MetricKey.Gauge): AtomicDouble =
+          getOrCreate(gauges, key, newGauge)
+
+        private def getOrCreate[K, V](
+          cache: ConcurrentHashMap[K, V],
+          key: K,
+          create: JFunction[K, V]
+        ): V = {
+          val existing = cache.get(key)
+          if (existing != null) existing else cache.computeIfAbsent(key, create)
+        }
+
+        private final class FrequencyBuckets(key: MetricKey.Frequency, counter: Counter[Long]) {
+
+          private val buckets: ConcurrentHashMap[String, BoundInstrument[Long]] =
+            new ConcurrentHashMap[String, BoundInstrument[Long]]()
+
+          private val bind: JFunction[String, BoundInstrument[Long]] =
+            bucket => new BoundInstrument(counter, frequencyAttributes(key, bucket))
+
+          def bound(bucket: String): BoundInstrument[Long] =
+            getOrCreate(buckets, bucket, bind)
+
         }
 
       }
